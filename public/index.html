@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#17172b" />
+  <meta name="description" content="RUW AI — твой личный ИИ-помощник." />
+  <title>RUW AI — твой ИИ-помощник</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="RUW AI — главная">
+        <span class="brand-mark">✦</span>
+        <span>RUW <b>AI</b></span>
+      </a>
+      <div class="top-actions">
+        <span id="user-name" class="user-name hidden"></span>
+        <button id="profile-button" class="button button-quiet hidden" type="button">Профиль</button>
+        <button id="logout-button" class="button button-quiet hidden" type="button">Выйти</button>
+      </div>
+    </header>
+
+    <main id="auth-view" class="auth-layout">
+      <section class="hero-copy">
+        <div class="eyebrow">ТВОЙ ПЕРСОНАЛЬНЫЙ AI-ПОМОЩНИК</div>
+        <h1>Идеи становятся<br /><span>понятнее с RUW AI.</span></h1>
+        <p>Задавай вопросы, изучай темы, ищи информацию в интернете и анализируй изображения.</p>
+        <div class="feature-chips">
+          <span>✦ Умный чат</span><span>◉ Голос</span><span>⌕ Интернет-поиск</span><span>▧ Анализ фото</span>
+        </div>
+      </section>
+
+      <section class="auth-card">
+        <div class="auth-heading">
+          <div class="mini-mark">✦</div>
+          <h2>Добро пожаловать</h2>
+          <p>Войди или создай бесплатный аккаунт RUW AI.</p>
+        </div>
+        <div class="tabs" role="tablist">
+          <button class="tab active" id="login-tab" type="button" role="tab" aria-selected="true">Войти</button>
+          <button class="tab" id="signup-tab" type="button" role="tab" aria-selected="false">Регистрация</button>
+        </div>
+        <form id="login-form" class="auth-form">
+          <label>Электронная почта<input id="login-email" type="email" autocomplete="email" required placeholder="you@example.com" /></label>
+          <label>Пароль<input id="login-password" type="password" autocomplete="current-password" required minlength="8" placeholder="Не менее 8 символов" /></label>
+          <button class="button button-primary full" type="submit">Войти в RUW AI <span>→</span></button>
+        </form>
+        <form id="signup-form" class="auth-form hidden">
+          <label>Имя в профиле<input id="signup-name" type="text" maxlength="40" autocomplete="name" placeholder="Как тебя называть?" /></label>
+          <label>Электронная почта<input id="signup-email" type="email" autocomplete="email" required placeholder="you@example.com" /></label>
+          <label>Пароль<input id="signup-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Не менее 8 символов" /></label>
+          <button class="button button-primary full" type="submit">Создать аккаунт <span>→</span></button>
+        </form>
+        <div id="auth-message" class="notice" role="status" aria-live="polite"></div>
+        <p class="fine-print">Продолжая, ты соглашаешься не отправлять в чат пароли и конфиденциальные данные.</p>
+      </section>
+    </main>
+
+    <main id="chat-view" class="chat-layout hidden">
+      <aside class="sidebar">
+        <button id="new-chat-button" class="button button-primary full new-chat">＋ Новый чат</button>
+        <div class="side-label">ИСТОРИЯ</div>
+        <div id="chat-list" class="chat-list"></div>
+        <div class="sidebar-note">Твои переписки хранятся в личном аккаунте.</div>
+      </aside>
+
+      <section class="chat-panel">
+        <div class="chat-heading">
+          <div>
+            <div class="eyebrow">ЛИЧНЫЙ ИИ-ПОМОЩНИК</div>
+            <h1>Чем займёмся сегодня?</h1>
+            <p>Спроси о чём угодно — начнём с простого.</p>
+          </div>
+          <div class="status-pill"><span class="status-dot"></span> RUW AI онлайн</div>
+        </div>
+
+        <div id="empty-state" class="empty-state">
+          <div class="empty-orb">✦</div>
+          <h2>Привет! Я RUW AI.</h2>
+          <p>Могу помочь разобраться в сложной теме, написать текст, найти информацию или посмотреть изображение.</p>
+          <div class="suggestions">
+            <button type="button" class="suggestion" data-prompt="Объясни простыми словами, как работает искусственный интеллект.">Объясни сложную тему <span>↗</span></button>
+            <button type="button" class="suggestion" data-prompt="Помоги составить план изучения программирования на месяц.">Составь план обучения <span>↗</span></button>
+            <button type="button" class="suggestion" data-prompt="Предложи пять интересных идей для небольшого проекта.">Придумай идеи <span>↗</span></button>
+          </div>
+        </div>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="image-preview" class="image-preview hidden">
+          <img id="image-preview-img" alt="Предпросмотр изображения" />
+          <div><span id="image-file-name"></span><button id="remove-image-button" type="button" class="remove-image" aria-label="Убрать изображение">×</button></div>
+        </div>
+
+        <form id="composer" class="composer">
+          <textarea id="message-input" rows="1" maxlength="6000" placeholder="Напиши сообщение RUW AI..." aria-label="Сообщение"></textarea>
+          <div class="composer-bottom">
+            <div class="composer-tools">
+              <label class="tool-button" for="image-input" title="Прикрепить изображение">▧ <span>Фото</span></label>
+              <input id="image-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" />
+              <button id="record-button" class="tool-button" type="button" title="Записать голосовое сообщение">◉ <span>Голос</span></button>
+              <label class="search-toggle"><input id="search-toggle" type="checkbox" /> <span>⌕ Интернет-поиск</span></label>
+            </div>
+            <button id="send-button" class="send-button" type="submit" aria-label="Отправить сообщение">↑</button>
+          </div>
+        </form>
+        <div class="composer-footnote">RUW AI может ошибаться. Проверяй важную информацию по надёжным источникам.</div>
+      </section>
+    </main>
+
+    <footer class="footer"><span>© <span id="year"></span> RUW AI</span><span>Создано с помощью искусственного интеллекта</span></footer>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
