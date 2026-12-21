@@ -33,3 +33,10 @@
 .ruw-generated-asset{display:inline-grid;gap:6px;max-width:min(100%,360px);margin:12px;padding:10px;border:1px solid #71809a55;border-radius:14px;background:#111827}
 .ruw-generated-asset img{display:block;width:100%;height:auto;object-fit:contain;border-radius:9px}
 .ruw-generated-asset figcaption{font:12px system-ui;color:#94a3b8}
+
+/* RUW AI 5.0 — usability and studio workflow */
+.chat-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.chat-heading-actions .button{font-size:10px;padding:8px 10px}
+#studio-redo-button:disabled{opacity:.35;cursor:not-allowed}
+.studio-ai-actions #studio-plan-button{border-color:rgba(143,197,255,.25);background:rgba(100,160,235,.07)}
+@media(max-width:850px){.chat-heading-actions{justify-content:flex-start;margin-top:12px}}

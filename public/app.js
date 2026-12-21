@@ -3,6 +3,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const $ = (id) => document.getElementById(id);
 const state = {
   supabase: null,
+  supabaseReady: false,
+  initError: '',
   user: null,
   session: null,
   chats: [],
@@ -25,6 +27,7 @@ const state = {
     diagnostics: [],
     previewErrors: [],
     undoStack: [],
+    redoStack: [],
     busy: false,
   },
 };
@@ -44,6 +47,13 @@ function setAuthMessage(message, type = '') {
   const node = $('auth-message');
   node.textContent = message;
   node.className = `notice ${type}`;
+}
+
+function requireSupabase(context = 'Эта функция') {
+  if (state.supabase && state.supabaseReady) return state.supabase;
+  const message = state.initError || 'Не удалось подключить Supabase. Обнови страницу через Ctrl+F5 или проверь настройки Worker.';
+  setAuthMessage(`${context}: ${message}`, 'error');
+  return null;
 }
 
 function setAuthTab(tab) {
@@ -185,6 +195,7 @@ function renderChatList() {
 }
 
 async function loadChats() {
+  if (!state.supabase || !state.supabaseReady) return;
   const { data, error } = await state.supabase
     .from('ruw_chats')
     .select('id,user_id,title,messages,created_at,updated_at')
@@ -209,6 +220,7 @@ async function loadChats() {
 }
 
 async function createChat() {
+  if (!state.supabase || !state.supabaseReady || !state.user) throw new Error('Авторизация ещё не готова. Обнови страницу.');
   const { data, error } = await state.supabase
     .from('ruw_chats')
     .insert({ user_id: state.user.id, title: 'Новый чат', messages: [] })
@@ -229,7 +241,7 @@ async function ensureChat() {
 }
 
 async function saveChat() {
-  if (!state.activeChatId) return;
+  if (!state.supabase || !state.supabaseReady || !state.activeChatId) return;
   const firstUser = state.messages.find((item) => item.role === 'user');
   const title = firstUser ? firstUser.content.replace(/^🖼️\s*/, '').slice(0, 52) || 'Новый чат' : 'Новый чат';
   const storedMessages = state.messages.map((item) => {
@@ -261,6 +273,7 @@ async function openChat(chatId) {
 }
 
 async function deleteChat(chatId) {
+  if (!state.supabase || !state.supabaseReady) return toast('Supabase ещё не подключён.');
   if (!confirm('Удалить эту переписку? Это действие нельзя отменить.')) return;
   const { error } = await state.supabase.from('ruw_chats').delete().eq('id', chatId);
   if (error) return toast(`Не удалось удалить чат: ${error.message}`);
@@ -287,7 +300,9 @@ function speakText(text) {
 }
 
 async function getAccessToken() {
-  const { data } = await state.supabase.auth.getSession();
+  const supabase = requireSupabase('Запрос к ИИ недоступен');
+  if (!supabase) throw new Error(state.initError || 'Supabase не подключён.');
+  const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
   if (!token) throw new Error('Сессия завершилась. Войди в аккаунт ещё раз.');
   return token;
@@ -390,7 +405,9 @@ async function sendMessage(textValue) {
 }
 
 async function uploadBlobToSupabase(bucket, blob, path) {
-  const { error } = await state.supabase.storage.from(bucket).upload(path, blob, {
+  const supabase = requireSupabase('Загрузка файла недоступна');
+  if (!supabase) throw new Error(state.initError || 'Supabase не подключён.');
+  const { error } = await supabase.storage.from(bucket).upload(path, blob, {
     contentType: blob.type || 'image/jpeg',
     upsert: false,
     cacheControl: '31536000',
@@ -485,6 +502,31 @@ $('message-input').addEventListener('keydown', (event) => {
 $('new-chat-button').addEventListener('click', async () => {
   try { await createChat(); } catch (error) { toast(`Не удалось создать чат: ${error.message}`); }
 });
+
+function exportCurrentConversation() {
+  if (!state.messages.length) return toast('В текущем чате пока нет сообщений.');
+  const title = state.chats.find((chat) => chat.id === state.activeChatId)?.title || 'Переписка RUW AI';
+  const lines = [`# ${title}`, `\nЭкспортировано: ${new Date().toLocaleString('ru-RU')}\n`];
+  for (const message of state.messages) {
+    lines.push(`## ${message.role === 'user' ? 'Пользователь' : 'RUW AI'}`);
+    lines.push(message.content || '');
+    if (message.imagePrompt) lines.push(`\nИзображение создано по запросу: ${message.imagePrompt}`);
+    if (Array.isArray(message.sources) && message.sources.length) {
+      lines.push('\nИсточники:');
+      for (const source of message.sources) lines.push(`- [${source.title || source.url}](${source.url})`);
+    }
+    lines.push('');
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `ruw-ai-chat-${new Date().toISOString().slice(0, 10)}.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1200);
+  toast('Переписка экспортирована в Markdown.');
+}
+$('chat-export-button')?.addEventListener('click', exportCurrentConversation);
 document.querySelectorAll('[data-prompt]').forEach((button) => {
   button.addEventListener('click', () => {
     $('message-input').value = button.dataset.prompt;
@@ -543,49 +585,68 @@ $('record-button').addEventListener('click', () => {
 
 $('login-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  const supabase = requireSupabase('Вход недоступен');
+  if (!supabase) return;
   setAuthMessage('Выполняется вход…');
   const email = $('login-email').value.trim();
   const password = $('login-password').value;
-  const { data, error } = await state.supabase.auth.signInWithPassword({ email, password });
-  if (error) return setAuthMessage(error.message, 'error');
-  state.session = data.session;
-  await onSession(data.session);
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) return setAuthMessage(error.message, 'error');
+    state.session = data.session;
+    await onSession(data.session);
+  } catch (error) {
+    setAuthMessage(error?.message || 'Не удалось выполнить вход. Проверь соединение и настройки Supabase.', 'error');
+  }
 });
 
 $('signup-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  const supabase = requireSupabase('Регистрация недоступна');
+  if (!supabase) return;
   const name = $('signup-name').value.trim().slice(0, 40);
   const email = $('signup-email').value.trim();
   const password = $('signup-password').value;
   if (password.length < 8) return setAuthMessage('Пароль должен содержать не менее 8 символов.', 'error');
   setAuthMessage('Создаём аккаунт…');
-  const { data, error } = await state.supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { display_name: name } },
-  });
-  if (error) return setAuthMessage(error.message, 'error');
-  if (data.session) {
-    state.session = data.session;
-    await onSession(data.session);
-  } else {
-    setAuthMessage('Аккаунт создан. Проверь почту и подтверди адрес, затем войди в RUW AI.', 'success');
-    setAuthTab('login');
+  try {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { data: { display_name: name } },
+    });
+    if (error) return setAuthMessage(error.message, 'error');
+    if (data.session) {
+      state.session = data.session;
+      await onSession(data.session);
+    } else {
+      setAuthMessage('Аккаунт создан. Проверь почту и подтверди адрес, затем войди в RUW AI.', 'success');
+      setAuthTab('login');
+    }
+  } catch (error) {
+    setAuthMessage(error?.message || 'Не удалось создать аккаунт. Попробуй ещё раз.', 'error');
   }
 });
 
 $('logout-button').addEventListener('click', async () => {
-  await state.supabase.auth.signOut();
-  showAuthView();
-  toast('Ты вышел из аккаунта.');
+  const supabase = requireSupabase('Выход недоступен');
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
+    showAuthView();
+    toast('Ты вышел из аккаунта.');
+  } catch (error) { toast(`Не удалось выйти: ${error.message}`); }
 });
 
 $('profile-button').addEventListener('click', async () => {
+  const supabase = requireSupabase('Профиль недоступен');
+  if (!supabase) return;
   const current = state.user?.user_metadata?.display_name || '';
   const value = prompt('Имя в профиле RUW AI:', current);
   if (value === null) return;
   const displayName = value.trim().slice(0, 40);
-  const { data, error } = await state.supabase.auth.updateUser({ data: { display_name: displayName } });
+  const { data, error } = await supabase.auth.updateUser({ data: { display_name: displayName } });
   if (error) return toast(`Не удалось обновить профиль: ${error.message}`);
   state.user = data.user;
   $('user-name').textContent = displayName || data.user.email || 'Мой аккаунт';
@@ -607,21 +668,40 @@ async function onSession(session) {
 }
 
 async function init() {
+  state.supabaseReady = false;
+  setAuthMessage('Подключаем авторизацию RUW AI…');
   try {
-    const response = await fetch('/api/config', { cache: 'no-store' });
-    const config = await response.json();
-    if (!response.ok) throw new Error(config.error || 'Не удалось загрузить настройки сайта.');
+    const response = await fetch('/api/config', { cache: 'no-store', headers: { accept: 'application/json' } });
+    const config = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const missing = Array.isArray(config.missing) && config.missing.length ? ` Не настроено: ${config.missing.join('; ')}.` : '';
+      throw new Error(`${config.error || `Сервер конфигурации ответил HTTP ${response.status}.`}${missing}`);
+    }
+    if (typeof config.supabaseUrl !== 'string' || typeof config.supabaseKey !== 'string' || !config.supabaseUrl || !config.supabaseKey) {
+      throw new Error('Сервер не передал SUPABASE_URL и SUPABASE_KEY. Проверь Variables and Secrets в Cloudflare.');
+    }
     state.supabase = createClient(config.supabaseUrl, config.supabaseKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
+    state.supabaseReady = true;
+    state.initError = '';
     state.supabase.auth.onAuthStateChange((_event, session) => {
       state.session = session;
-      queueMicrotask(() => onSession(session));
+      queueMicrotask(() => onSession(session).catch((error) => {
+        console.error('RUW AI session restore failed:', error);
+        setAuthMessage(`Не удалось восстановить сессию: ${error.message}`, 'error');
+      }));
     });
-    const { data } = await state.supabase.auth.getSession();
+    const { data, error } = await state.supabase.auth.getSession();
+    if (error) throw error;
     await onSession(data.session);
+    if (!data.session) setAuthMessage('Подключение готово. Войди или создай аккаунт.');
   } catch (error) {
-    setAuthMessage(error.message || 'Не удалось загрузить приложение.', 'error');
+    state.supabase = null;
+    state.supabaseReady = false;
+    state.initError = error?.message || 'Не удалось подключить Supabase.';
+    setAuthMessage(`Не удалось подключить авторизацию RUW AI. ${state.initError} Проверь Cloudflare → Workers & Pages → ruw-ai → Settings → Variables and Secrets → Production, затем нажми Deploy.`, 'error');
+    console.error('RUW AI initialization error:', error);
   }
 }
 
@@ -713,16 +793,33 @@ function studioFiles() {
   return { html: state.studio.html, css: state.studio.css, js: state.studio.js };
 }
 function studioSnapshot() { return { ...studioFiles(), name: $('studio-project-name')?.value || 'Проект' }; }
-function updateUndoButton() { const button = $('studio-undo-button'); if (button) button.disabled = state.studio.undoStack.length === 0 || state.studio.busy; }
+function updateUndoButton() {
+  const undo = $('studio-undo-button');
+  const redo = $('studio-redo-button');
+  if (undo) undo.disabled = state.studio.undoStack.length === 0 || state.studio.busy;
+  if (redo) redo.disabled = state.studio.redoStack.length === 0 || state.studio.busy;
+}
 function pushStudioUndo() {
   const snapshot = studioSnapshot(); const last = state.studio.undoStack.at(-1);
   if (last && last.html === snapshot.html && last.css === snapshot.css && last.js === snapshot.js && last.name === snapshot.name) return;
-  state.studio.undoStack.push(snapshot); state.studio.undoStack = state.studio.undoStack.slice(-20); updateUndoButton();
+  state.studio.undoStack.push(snapshot); state.studio.undoStack = state.studio.undoStack.slice(-30); state.studio.redoStack = []; updateUndoButton();
 }
 function undoStudioChange() {
   const snapshot = state.studio.undoStack.pop(); if (!snapshot) return;
+  state.studio.redoStack.push(studioSnapshot());
   state.studio.html = snapshot.html; state.studio.css = snapshot.css; state.studio.js = snapshot.js;
-  $('studio-project-name').value = snapshot.name || 'Проект'; updateStudioEditor(); persistStudioLocal(); runStudioPreview(); updateUndoButton(); toast('Предыдущее состояние проекта восстановлено.');
+  $('studio-project-name').value = snapshot.name || 'Проект';
+  updateStudioEditor(); persistStudioLocal(); runStudioPreview(); updateUndoButton();
+  toast('Предыдущее состояние проекта восстановлено.');
+}
+function redoStudioChange() {
+  const snapshot = state.studio.redoStack.pop(); if (!snapshot) return;
+  state.studio.undoStack.push(studioSnapshot());
+  state.studio.undoStack = state.studio.undoStack.slice(-30);
+  state.studio.html = snapshot.html; state.studio.css = snapshot.css; state.studio.js = snapshot.js;
+  $('studio-project-name').value = snapshot.name || 'Проект';
+  updateStudioEditor(); persistStudioLocal(); runStudioPreview(); updateUndoButton();
+  toast('Изменение повторено.');
 }
 function setStudioStatus(message, isError = false) {
   const node = $('studio-ai-status');
@@ -806,6 +903,12 @@ function createPreviewDocument() {
       };
       addEventListener('error', (event) => send('error', event.message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : ''));
       addEventListener('unhandledrejection', (event) => send('error', 'Необработанная Promise-ошибка', event.reason?.stack || event.reason?.message || event.reason));
+      addEventListener('error', (event) => {
+        if (event.target && event.target !== window) {
+          const resource = event.target.src || event.target.href || event.target.tagName || 'ресурс';
+          send('warning', 'Не удалось загрузить ресурс', resource);
+        }
+      }, true);
       const stringify = (args) => args.map(x => { if (typeof x === 'string') return x; try { return JSON.stringify(x); } catch { return String(x); } }).join(' ');
       const originalError = console.error.bind(console), originalWarn = console.warn.bind(console);
       console.error = (...args) => { send('error', stringify(args)); originalError(...args); };
@@ -840,9 +943,36 @@ function collectLocalDiagnostics() {
   if (/^\s*(?:import\s|export\s)/m.test(js)) findings.push('Запуск: редактор выполняет классический JavaScript, а не ES-модуль. Убери import/export или собери код в один файл.');
   if (/\bsetInterval\s*\(/.test(js) && !/\bclearInterval\s*\(/.test(js)) findings.push('Производительность: найден setInterval без clearInterval. Проверь остановку таймера при паузе и перезапуске игры.');
   if (/\brequestAnimationFrame\s*\(/.test(js) && !/\bcancelAnimationFrame\s*\(/.test(js)) findings.push('Игровой цикл: используется requestAnimationFrame без cancelAnimationFrame. Добавь остановку цикла при завершении/перезапуске игры.');
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    if (parsed.querySelector('parsererror')) findings.push('HTML: браузер обнаружил ошибку разбора разметки. Проверь вложенность тегов.');
+    const imagesWithoutAlt = [...parsed.querySelectorAll('img:not([alt])')].length;
+    if (imagesWithoutAlt) findings.push(`Доступность: ${imagesWithoutAlt} изображений не имеют атрибута alt.`);
+    const buttonsWithoutNames = [...parsed.querySelectorAll('button')].filter((button) => !button.textContent.trim() && !button.getAttribute('aria-label')).length;
+    if (buttonsWithoutNames) findings.push(`Доступность: ${buttonsWithoutNames} кнопок не имеют текста или aria-label.`);
+  }
+  if (css.trim() && typeof CSSStyleSheet !== 'undefined') {
+    try { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); }
+    catch (error) { findings.push(`CSS: браузер не смог разобрать таблицу стилей — ${error.message}`); }
+  }
   if (js.length > 70000 || html.length > 50000 || css.length > 50000) findings.push('Размер: один из файлов очень большой. Подумай о разделении кода.');
+  return [...new Set(findings)];
+}
+
+function runStudioQuickChecks() {
+  const findings = collectLocalDiagnostics();
+  state.studio.previewErrors = [];
+  setStudioDiagnostics(findings, findings.length > 0);
+  if (findings.length) {
+    setStudioStatus(`Быстрая проверка завершена. Найдено замечаний: ${findings.length}. Передай их ИИ через «Исправить» или «Авто: проверить и исправить».`, true);
+    toast(`Быстрая проверка: найдено замечаний — ${findings.length}.`);
+  } else {
+    setStudioStatus('Быстрая проверка пройдена: базовый синтаксис JS/CSS и часть структуры HTML не выявили явных проблем. Это не заменяет тестирование игры.');
+    toast('Быстрая проверка пройдена. Запусти игру и проверь управление.');
+  }
   return findings;
 }
+
 function applyStudioViewport() {
   const frame = $('studio-preview'), viewport = $('studio-viewport')?.value || 'desktop';
   frame.style.width = ({ desktop: '100%', tablet: '768px', mobile: '390px' })[viewport];
@@ -869,14 +999,14 @@ window.addEventListener('message', (event) => {
 });
 function studioSetBusy(busy) {
   state.studio.busy = busy;
-  ['studio-generate-button','studio-analyze-button','studio-fix-button','studio-auto-fix-button','studio-save-button','studio-load-cloud-button','studio-undo-button'].forEach((id) => { const node = $(id); if (node) node.disabled = busy; });
+  ['studio-generate-button','studio-plan-button','studio-analyze-button','studio-fix-button','studio-auto-fix-button','studio-save-button','studio-load-cloud-button','studio-undo-button','studio-redo-button','studio-quick-check-button'].forEach((id) => { const node = $(id); if (node) node.disabled = busy; });
 }
 async function callStudioAI(action) {
   if (state.studio.busy) return;
   const prompt = $('studio-ai-prompt').value.trim();
-  if (action !== 'diagnose' && action !== 'fix' && !prompt) return toast('Сначала опиши, что нужно создать или изменить.');
+  if (!['diagnose', 'fix'].includes(action) && !prompt) return toast('Сначала опиши, что нужно создать или изменить.');
   studioSetBusy(true);
-  setStudioStatus(action === 'diagnose' ? 'ИИ анализирует HTML, CSS, JavaScript и ошибки предпросмотра…' : action === 'fix' ? 'ИИ ищет первопричину и исправляет код…' : 'ИИ создаёт проект. Это может занять некоторое время…');
+  setStudioStatus(action === 'diagnose' ? 'ИИ анализирует HTML, CSS, JavaScript и ошибки предпросмотра…' : action === 'plan' ? 'ИИ проектирует архитектуру, игровые системы и план тестирования…' : action === 'fix' ? 'ИИ ищет первопричину и исправляет код…' : 'ИИ создаёт проект. Это может занять некоторое время…');
   try {
     const token = await getAccessToken();
     const response = await fetch('/api/studio', {
@@ -895,7 +1025,7 @@ async function callStudioAI(action) {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Ошибка студии: ${response.status}`);
-    if (action !== 'diagnose') {
+    if (!['diagnose', 'plan'].includes(action)) {
       setStudioFiles(payload);
       runStudioPreview();
     }
@@ -903,6 +1033,7 @@ async function callStudioAI(action) {
     setStudioDiagnostics(diagnostics, diagnostics.length > 0);
     setStudioStatus(`${payload.message || 'Готово.'}${payload.model ? `\nМодель: ${payload.model}` : ''}`);
     if (action === 'diagnose' && diagnostics.length === 0) toast('ИИ не обнаружил явных проблем в переданном коде.');
+    else if (action === 'plan') toast('План разработки готов. Исходники не изменены.');
     else toast(action === 'fix' ? 'Исправленная версия готова. Проверь игру в предпросмотре.' : 'RuW Studio получила ответ от ИИ.');
     return { ok: true, payload };
   } catch (error) {
@@ -963,7 +1094,7 @@ async function generateStudioAsset() {
 }
 
 async function loadStudioCloudList() {
-  if (!state.supabase || !state.user) return;
+  if (!state.supabase || !state.supabaseReady || !state.user) return;
   const select = $('studio-saved-projects');
   const { data, error } = await state.supabase.from('ruw_studio_projects').select('id,name,updated_at').order('updated_at', { ascending: false }).limit(30);
   if (error) {
@@ -979,6 +1110,7 @@ async function loadStudioCloudList() {
   for (const project of data) select.add(new Option(`${project.name} · ${new Date(project.updated_at).toLocaleString('ru-RU')}`, project.id));
 }
 async function saveStudioCloud() {
+  if (!state.supabase || !state.supabaseReady) return toast('Supabase не подключён. Проверь настройки Worker.');
   if (!state.user) return toast('Войди в аккаунт RUW AI.');
   const name = $('studio-project-name').value.trim().slice(0, 80) || 'Без названия';
   const files = studioFiles();
@@ -1001,6 +1133,7 @@ async function saveStudioCloud() {
   toast('Проект сохранён в твоём аккаунте RUW AI.');
 }
 async function loadStudioCloud() {
+  if (!state.supabase || !state.supabaseReady) return toast('Supabase не подключён. Проверь настройки Worker.');
   const id = $('studio-saved-projects').value;
   if (!id) return toast('Сначала выбери сохранённый проект.');
   const { data, error } = await state.supabase.from('ruw_studio_projects').select('id,name,html,css,js').eq('id', id).single();
@@ -1078,6 +1211,9 @@ $('studio-save-button').addEventListener('click', saveStudioCloud);
 $('studio-load-cloud-button').addEventListener('click', loadStudioCloud);
 $('studio-export-button').addEventListener('click', exportStudioHtml);
 $('studio-undo-button').addEventListener('click', undoStudioChange);
+$('studio-redo-button').addEventListener('click', redoStudioChange);
+$('studio-quick-check-button').addEventListener('click', runStudioQuickChecks);
+$('studio-plan-button').addEventListener('click', () => callStudioAI('plan'));
 $('studio-export-project-button').addEventListener('click', exportStudioProject);
 $('studio-import-button').addEventListener('click', () => $('studio-import-input').click());
 $('studio-import-input').addEventListener('change', (event) => { importStudioProject(event.target.files?.[0]); event.target.value = ''; });
@@ -1086,6 +1222,7 @@ $('studio-fullscreen-button').addEventListener('click', async () => { try { awai
 $('studio-code-editor').addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); $('studio-run-button').click(); }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveStudioCloud(); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redoStudioChange(); }
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); callStudioAI('fix'); }
 });
 

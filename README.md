@@ -221,3 +221,30 @@ See `UPDATE_RUW_AI_4.0_RU.md`. This release adds authenticated image generation 
 - доступна генерация изображений в чате и арт-ассетов в RuW Studio через Cloudflare Workers AI binding `AI`;
 - для сохранения изображений один раз выполни `ruw_ai_media_schema.sql` в Supabase SQL Editor;
 - в Groq `reasoning_effort` передаётся только GPT-OSS, а Vision-запросы используют совместимый payload.
+
+
+## RUW AI 5.0 — Stability & Studio Workflow Update
+
+### Исправление входа и диагностика 503
+- Worker теперь принимает `SUPABASE_URL` или `NEXT_PUBLIC_SUPABASE_URL` (также `PUBLIC_SUPABASE_URL`).
+- Publishable key принимается как `SUPABASE_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` или `SUPABASE_ANON_KEY`.
+- `/api/config` возвращает понятный список отсутствующих переменных вместо общей ошибки. Значения ключей не выводятся в `/api/health`.
+- `/api/health` показывает булевую готовность Supabase, Groq, Tavily и Workers AI.
+- Фронтенд блокирует операции авторизации, пока Supabase не инициализирован; ошибки входа/регистрации отображаются в форме, а не как необработанное исключение.
+- `/favicon.ico` больше не возвращает 404; добавлена иконка `/favicon.svg`.
+
+### Новое в RuW Studio
+- Архитектурный план игры от ИИ (`plan`) без изменения исходных файлов.
+- Быстрые локальные проверки JavaScript, CSS, HTML, duplicate IDs, отсутствующих DOM-селекторов и базовой доступности.
+- История Undo/Redo до 30 состояний, включая изменения имени и файлов проекта.
+- Монитор предпросмотра дополнительно сообщает о сбоях загрузки ресурсов.
+- Экспорт текущего чата в Markdown.
+
+### Обновление
+1. Заменить файлы проекта содержимым этого архива в корне существующего Git-репозитория.
+2. GitHub Desktop → Commit to main → Push origin.
+3. Дождаться Cloudflare Deploy = Success.
+4. Открыть `/api/health` и проверить `readiness.supabaseUrl` и `readiness.supabaseKey` — должны быть `true`.
+5. Открыть `/api/config`. При успехе он возвращает `supabaseUrl` и `supabaseKey`; при ошибке перечисляет имена переменных, которые Worker не видит.
+
+Новая SQL-миграция для этого обновления не требуется. Существующие таблицы Supabase сохраняются.

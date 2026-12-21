@@ -36,19 +36,43 @@ function getBearerToken(request) {
   return match ? match[1] : "";
 }
 
+function firstConfiguredValue(env, names) {
+  for (const name of names) {
+    const value = env?.[name];
+    if (typeof value === "string" && value.trim()) return { value: value.trim(), source: name };
+  }
+  return { value: "", source: null };
+}
+
+// Поддерживаем как рекомендуемые имена Worker, так и исходные имена из Supabase UI.
+// Это предотвращает 503, когда владелец случайно добавил NEXT_PUBLIC_* вместо SUPABASE_*.
+function getSupabaseConfig(env) {
+  const url = firstConfiguredValue(env, ["SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "PUBLIC_SUPABASE_URL"]);
+  const key = firstConfiguredValue(env, [
+    "SUPABASE_KEY",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+    "SUPABASE_ANON_KEY",
+  ]);
+  return { url: url.value.replace(/\/+$/, ""), key: key.value, urlSource: url.source, keySource: key.source };
+}
+
 async function verifyUser(request, env) {
   const token = getBearerToken(request);
   if (!token) return null;
-  if (!env.SUPABASE_URL || !env.SUPABASE_KEY) return null;
+  const config = getSupabaseConfig(env);
+  if (!config.url || !config.key) return null;
 
-  const response = await fetch(`${env.SUPABASE_URL.replace(/\/$/, "")}/auth/v1/user`, {
-    headers: {
-      apikey: env.SUPABASE_KEY,
-      authorization: `Bearer ${token}`,
-    },
-  });
-  if (!response.ok) return null;
-  return await response.json();
+  try {
+    const response = await fetch(`${config.url}/auth/v1/user`, {
+      headers: { apikey: config.key, authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
 }
 
 async function groqChat(env, messages, model, options = {}) {
@@ -111,11 +135,47 @@ async function searchTavily(query, apiKey) {
 }
 
 async function handleConfig(env) {
-  if (!env.SUPABASE_URL || !env.SUPABASE_KEY) {
-    return json({ error: "Владелец сайта ещё не настроил Supabase." }, 503);
+  const config = getSupabaseConfig(env);
+  const missing = [];
+  if (!config.url) missing.push("SUPABASE_URL (или NEXT_PUBLIC_SUPABASE_URL)");
+  if (!config.key) missing.push("SUPABASE_KEY (или NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)");
+  if (missing.length) {
+    return json({
+      error: `Cloudflare Worker не видит настройки Supabase: ${missing.join("; ")}. Открой Workers & Pages → ruw-ai → Settings → Variables and Secrets и добавь значения в Production environment.`,
+      missing,
+      hint: "Значения берутся из Supabase → Project Settings / Connect. Ключ должен быть publishable sb_publishable_... или anon public key; никогда не используй service_role / sb_secret.",
+    }, 503);
   }
-  // Supabase publishable key is intended for browser use. Row access is protected by RLS.
-  return json({ supabaseUrl: env.SUPABASE_URL, supabaseKey: env.SUPABASE_KEY });
+  try {
+    const parsed = new URL(config.url);
+    if (parsed.protocol !== "https:") throw new Error("Supabase Project URL должен начинаться с https://");
+  } catch (error) {
+    return json({ error: `Некорректный SUPABASE_URL: ${error.message}` }, 503);
+  }
+  // Publishable key is designed for browser use; actual row access must remain protected by RLS.
+  return json({ supabaseUrl: config.url, supabaseKey: config.key });
+}
+
+function handleHealth(env) {
+  const supabase = getSupabaseConfig(env);
+  return json({
+    status: "ok",
+    app: "RUW AI",
+    readiness: {
+      supabaseUrl: Boolean(supabase.url),
+      supabaseKey: Boolean(supabase.key),
+      groq: Boolean(env.GROQ_API_KEY),
+      tavily: Boolean(env.TAVILY_API_KEY),
+      workersAI: Boolean(env.AI && typeof env.AI.run === "function"),
+    },
+    features: {
+      chat: Boolean(env.GROQ_API_KEY),
+      accounts: Boolean(supabase.url && supabase.key),
+      studio: Boolean(env.GROQ_API_KEY),
+      webSearch: Boolean(env.TAVILY_API_KEY),
+      imageGeneration: Boolean(env.AI && typeof env.AI.run === "function"),
+    },
+  });
 }
 
 async function handleChat(request, env) {
@@ -282,7 +342,7 @@ async function handleStudio(request, env) {
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "Не удалось прочитать запрос студии." }, 400); }
-  const action = ["generate", "diagnose", "fix", "edit"].includes(body.action) ? body.action : "edit";
+  const action = ["generate", "diagnose", "fix", "edit", "plan"].includes(body.action) ? body.action : "edit";
   const prompt = typeof body.prompt === "string" ? body.prompt.slice(0, 5000) : "";
   const html = typeof body.html === "string" ? body.html : "";
   const css = typeof body.css === "string" ? body.css : "";
@@ -296,7 +356,13 @@ async function handleStudio(request, env) {
   if (total > 120000) return json({ error: "Суммарный размер HTML/CSS/JS превышает 120 000 символов." }, 413);
   if (action !== "diagnose" && !prompt.trim() && action !== "fix") return json({ error: "Напиши, что нужно создать или изменить." }, 400);
 
-  const taskLabel = ({ generate: "Создай новый проект по описанию пользователя.", diagnose: "Проведи диагностику текущего проекта, не изменяя исходный код.", fix: "Исправь ошибки в текущем проекте, используя диагностику и контекст.", edit: "Измени текущий проект согласно запросу пользователя." })[action];
+  const taskLabel = ({
+    generate: "Создай новый проект по описанию пользователя.",
+    diagnose: "Проведи диагностику текущего проекта, не изменяя исходный код.",
+    fix: "Исправь ошибки в текущем проекте, используя диагностику и контекст.",
+    edit: "Измени текущий проект согласно запросу пользователя.",
+    plan: "Составь подробный архитектурный план разработки игры: игровые системы, сцены, сущности, управление, UI/HUD, состояние, прогрессия, звук/визуал, этапы реализации и тест-кейсы. Не меняй файлы. Верни план в message и чек-лист этапов/рисков в diagnostics.",
+  })[action];
   const userPayload = {
     action,
     task: taskLabel,
@@ -349,7 +415,8 @@ async function handleStudio(request, env) {
     if (![result.html, result.css, result.js, result.message].every((v) => typeof v === "string") || !Array.isArray(result.diagnostics)) {
       return json({ error: "ИИ вернул неполный результат. Повтори запрос." }, 502);
     }
-    if (action === "diagnose") {
+    if (action === "diagnose" || action === "plan") {
+      // Diagnostic/planning requests are read-only: never allow the model to alter project files.
       result.html = html;
       result.css = css;
       result.js = js;
@@ -362,13 +429,21 @@ async function handleStudio(request, env) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === "/api/config" && request.method === "GET") return handleConfig(env);
-    if (url.pathname === "/api/chat" && request.method === "POST") return handleChat(request, env);
-    if (url.pathname === "/api/transcribe" && request.method === "POST") return handleTranscribe(request, env);
-    if (url.pathname === "/api/image" && request.method === "POST") return handleImage(request, env);
-    if (url.pathname === "/api/studio" && request.method === "POST") return handleStudio(request, env);
-    if (url.pathname === "/api/health" && request.method === "GET") return json({ status: "ok", app: "RUW AI", features: { chat: true, studio: true, imageGeneration: Boolean(env.AI) } });
-    return env.ASSETS.fetch(request);
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/config" && request.method === "GET") return handleConfig(env);
+      if (url.pathname === "/api/chat" && request.method === "POST") return handleChat(request, env);
+      if (url.pathname === "/api/transcribe" && request.method === "POST") return handleTranscribe(request, env);
+      if (url.pathname === "/api/image" && request.method === "POST") return handleImage(request, env);
+      if (url.pathname === "/api/studio" && request.method === "POST") return handleStudio(request, env);
+      if (url.pathname === "/api/health" && request.method === "GET") return handleHealth(env);
+      if (url.pathname === "/favicon.ico") {
+        return new Response(null, { status: 204, headers: { "cache-control": "public, max-age=86400" } });
+      }
+      return env.ASSETS.fetch(request);
+    } catch (error) {
+      console.error("RUW AI Worker error:", error);
+      return json({ error: "Внутренняя ошибка RUW AI. Проверь логи Worker в Cloudflare." }, 500);
+    }
   },
 };

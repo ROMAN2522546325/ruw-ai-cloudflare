@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#17172b" />
   <meta name="description" content="RUW AI — твой личный ИИ-помощник." />
   <title>RUW AI — твой ИИ-помощник</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -75,7 +76,10 @@
             <h1>Чем займёмся сегодня?</h1>
             <p>Спроси о чём угодно — начнём с простого.</p>
           </div>
-          <div class="status-pill"><span class="status-dot"></span> RUW AI онлайн</div>
+          <div class="chat-heading-actions">
+            <button id="chat-export-button" class="button button-quiet" type="button" title="Скачать текущую переписку в Markdown">Экспорт чата</button>
+            <div class="status-pill"><span class="status-dot"></span> RUW AI онлайн</div>
+          </div>
         </div>
 
         <div id="empty-state" class="empty-state">
@@ -142,7 +146,8 @@
         </div>
         <div class="studio-toolbar">
           <input id="studio-project-name" class="studio-project-name" maxlength="80" value="Моя первая игра" aria-label="Название проекта" />
-          <button id="studio-undo-button" class="button button-quiet" type="button" disabled>↶ Отменить AI</button>
+          <button id="studio-undo-button" class="button button-quiet" type="button" disabled>↶ Отменить</button>
+          <button id="studio-redo-button" class="button button-quiet" type="button" disabled>↷ Повторить</button>
           <button id="studio-new-button" class="button button-quiet" type="button">Новый</button>
           <button id="studio-import-button" class="button button-quiet" type="button">Импорт</button>
           <button id="studio-export-project-button" class="button button-quiet" type="button">Экспорт проекта</button>
@@ -175,6 +180,8 @@
           <label class="studio-label" for="studio-ai-prompt">Опиши игру или задачу</label>
           <textarea id="studio-ai-prompt" class="studio-prompt" rows="5" maxlength="5000" placeholder="Опиши жанр, камеру, управление, цель, врагов, интерфейс, визуальный стиль и платформу."></textarea>
           <div class="studio-ai-actions">
+            <button id="studio-plan-button" class="button button-quiet full" type="button">▤ Составить архитектурный план</button>
+            <button id="studio-quick-check-button" class="button button-quiet full" type="button">✓ Быстрая проверка кода</button>
             <button id="studio-generate-button" class="button button-primary full" type="button">✦ Создать / изменить с ИИ</button>
             <button id="studio-generate-asset-button" class="button button-quiet full" type="button">🎨 Создать арт-ассет</button>
             <button id="studio-analyze-button" class="button button-quiet full" type="button">Проверить проект на ошибки</button>

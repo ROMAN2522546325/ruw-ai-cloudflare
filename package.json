@@ -1,8 +1,8 @@
 {
   "name": "ruw-ai-cloudflare",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "RUW AI 4.0 — deeper reasoning, image generation and game studio",
+  "description": "RUW AI 5.0 — resilient Supabase auth, improved chat export and RuW Studio workflow",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
