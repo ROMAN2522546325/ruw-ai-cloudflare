@@ -1,6 +1,5 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-
-const RUW_AI_VERSION = '5.1.0';
+const SUPABASE_SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const RUW_AI_VERSION = '5.2.0';
 console.info(`[RUW AI] Client ${RUW_AI_VERSION} loaded`);
 
 const $ = (id) => document.getElementById(id);
@@ -51,6 +50,17 @@ function setAuthMessage(message, type = '') {
   node.textContent = message;
   node.className = `notice ${type}`;
 }
+
+window.addEventListener('error', (event) => {
+  console.error('RUW AI browser error:', event.error || event.message);
+  if (event.message) setAuthMessage(`Ошибка интерфейса: ${event.message}`, 'error');
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason;
+  console.error('RUW AI unhandled promise rejection:', reason);
+  const message = reason?.message || String(reason || 'Неизвестная ошибка');
+  if ($('auth-view') && !$('auth-view').classList.contains('hidden')) setAuthMessage(`Ошибка приложения: ${message}`, 'error');
+});
 
 function requireSupabase(context = 'Эта функция') {
   if (state.supabase && state.supabaseReady) return state.supabase;
@@ -684,7 +694,11 @@ async function init() {
       throw new Error('Сервер не передал SUPABASE_URL и SUPABASE_KEY. Проверь Variables and Secrets в Cloudflare.');
     }
     if (!/^https:\/\//i.test(config.supabaseUrl)) throw new Error('SUPABASE_URL должен начинаться с https://');
-    state.supabase = createClient(config.supabaseUrl, config.supabaseKey, {
+    // Load the SDK dynamically: if the CDN is unavailable, the rest of the interface
+    // still initializes and can show a useful auth error instead of losing all handlers.
+    const supabaseSdk = await import(SUPABASE_SDK_URL);
+    if (typeof supabaseSdk.createClient !== 'function') throw new Error('Supabase SDK загрузился без createClient.');
+    state.supabase = supabaseSdk.createClient(config.supabaseUrl, config.supabaseKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
     state.supabaseReady = true;
@@ -1230,4 +1244,8 @@ $('studio-code-editor').addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); callStudioAI('fix'); }
 });
 
-init();
+init().catch((error) => {
+  state.initError = error?.message || 'Не удалось запустить приложение.';
+  setAuthMessage(`Не удалось запустить RUW AI: ${state.initError}`, 'error');
+  console.error('RUW AI bootstrap failed:', error);
+});

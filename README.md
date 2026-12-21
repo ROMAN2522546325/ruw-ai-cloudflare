@@ -1,4 +1,4 @@
-# RUW AI 5.1 — Auth hotfix
+# RUW AI 5.2 — Auth hotfix
 
 См. `UPDATE_RUW_AI_5.1_RU.md` для установки и проверки правильного Production deployment.
 

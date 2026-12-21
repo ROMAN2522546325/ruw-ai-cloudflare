@@ -1,5 +1,5 @@
-const APP_VERSION = "5.1.0";
-const APP_BUILD = "ruw-ai-5.1-auth-hotfix";
+const APP_VERSION = "5.2.0";
+const APP_BUILD = "ruw-ai-5.2-auth-stability";
 
 const SYSTEM_PROMPT = `Ты — RUW AI, универсальный ИИ-помощник, исследователь и технический напарник.
 Отвечай на языке пользователя. Будь ясным, конкретным, доброжелательным и инициативным, не раздувай простой ответ.
@@ -450,10 +450,18 @@ export default {
       if (url.pathname === "/api/image" && request.method === "POST") return handleImage(request, env);
       if (url.pathname === "/api/studio" && request.method === "POST") return handleStudio(request, env);
       if (url.pathname === "/api/health" && request.method === "GET") return handleHealth(env);
+      if (url.pathname === "/api/version" && request.method === "GET") return json({ app: "RUW AI", version: APP_VERSION, build: APP_BUILD });
       if (url.pathname === "/favicon.ico") {
-        return new Response(null, { status: 204, headers: { "cache-control": "public, max-age=86400" } });
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store", "x-ruw-ai-version": APP_VERSION } });
       }
-      return env.ASSETS.fetch(request);
+      const assetResponse = await env.ASSETS.fetch(request);
+      if (["/", "/index.html", "/app.js", "/styles.css", "/favicon.svg"].includes(url.pathname)) {
+        const headers = new Headers(assetResponse.headers);
+        headers.set("cache-control", "no-store, max-age=0, must-revalidate");
+        headers.set("x-ruw-ai-version", APP_VERSION);
+        return new Response(assetResponse.body, { status: assetResponse.status, statusText: assetResponse.statusText, headers });
+      }
+      return assetResponse;
     } catch (error) {
       console.error("RUW AI Worker error:", error);
       return json({ error: "Внутренняя ошибка RUW AI. Проверь логи Worker в Cloudflare." }, 500);
