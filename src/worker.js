@@ -1,3 +1,6 @@
+const APP_VERSION = "5.1.0";
+const APP_BUILD = "ruw-ai-5.1-auth-hotfix";
+
 const SYSTEM_PROMPT = `Ты — RUW AI, универсальный ИИ-помощник, исследователь и технический напарник.
 Отвечай на языке пользователя. Будь ясным, конкретным, доброжелательным и инициативным, не раздувай простой ответ.
 МЕТОД РАБОТЫ: для сложной задачи самостоятельно разбей её на этапы, проверь входные данные и ограничения, сопоставь несколько решений, выбери надёжный подход и выполни итоговую проверку. Не раскрывай скрытую цепочку мыслей или приватные рассуждения; вместо этого показывай вывод, краткое обоснование, допущения, риски и воспроизводимый способ проверки.
@@ -153,28 +156,38 @@ async function handleConfig(env) {
     return json({ error: `Некорректный SUPABASE_URL: ${error.message}` }, 503);
   }
   // Publishable key is designed for browser use; actual row access must remain protected by RLS.
-  return json({ supabaseUrl: config.url, supabaseKey: config.key });
+  return json({
+    app: "RUW AI",
+    version: APP_VERSION,
+    build: APP_BUILD,
+    supabaseUrl: config.url,
+    supabaseKey: config.key,
+  });
 }
 
 function handleHealth(env) {
   const supabase = getSupabaseConfig(env);
+  const readiness = {
+    supabaseUrl: Boolean(supabase.url),
+    supabaseKey: Boolean(supabase.key),
+    groq: Boolean(env.GROQ_API_KEY),
+    tavily: Boolean(env.TAVILY_API_KEY),
+    workersAI: Boolean(env.AI && typeof env.AI.run === "function"),
+  };
+  const features = {
+    chat: readiness.groq,
+    accounts: readiness.supabaseUrl && readiness.supabaseKey,
+    studio: readiness.groq && readiness.supabaseUrl && readiness.supabaseKey,
+    webSearch: readiness.tavily,
+    imageGeneration: readiness.workersAI,
+  };
   return json({
     status: "ok",
     app: "RUW AI",
-    readiness: {
-      supabaseUrl: Boolean(supabase.url),
-      supabaseKey: Boolean(supabase.key),
-      groq: Boolean(env.GROQ_API_KEY),
-      tavily: Boolean(env.TAVILY_API_KEY),
-      workersAI: Boolean(env.AI && typeof env.AI.run === "function"),
-    },
-    features: {
-      chat: Boolean(env.GROQ_API_KEY),
-      accounts: Boolean(supabase.url && supabase.key),
-      studio: Boolean(env.GROQ_API_KEY),
-      webSearch: Boolean(env.TAVILY_API_KEY),
-      imageGeneration: Boolean(env.AI && typeof env.AI.run === "function"),
-    },
+    version: APP_VERSION,
+    build: APP_BUILD,
+    readiness,
+    features,
   });
 }
 

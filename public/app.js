@@ -1,5 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
+const RUW_AI_VERSION = '5.1.0';
+console.info(`[RUW AI] Client ${RUW_AI_VERSION} loaded`);
+
 const $ = (id) => document.getElementById(id);
 const state = {
   supabase: null,
@@ -671,7 +674,7 @@ async function init() {
   state.supabaseReady = false;
   setAuthMessage('Подключаем авторизацию RUW AI…');
   try {
-    const response = await fetch('/api/config', { cache: 'no-store', headers: { accept: 'application/json' } });
+    const response = await fetch(`/api/config?v=${RUW_AI_VERSION}`, { cache: 'no-store', headers: { accept: 'application/json' } });
     const config = await response.json().catch(() => ({}));
     if (!response.ok) {
       const missing = Array.isArray(config.missing) && config.missing.length ? ` Не настроено: ${config.missing.join('; ')}.` : '';
@@ -680,6 +683,7 @@ async function init() {
     if (typeof config.supabaseUrl !== 'string' || typeof config.supabaseKey !== 'string' || !config.supabaseUrl || !config.supabaseKey) {
       throw new Error('Сервер не передал SUPABASE_URL и SUPABASE_KEY. Проверь Variables and Secrets в Cloudflare.');
     }
+    if (!/^https:\/\//i.test(config.supabaseUrl)) throw new Error('SUPABASE_URL должен начинаться с https://');
     state.supabase = createClient(config.supabaseUrl, config.supabaseKey, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });

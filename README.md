@@ -1,3 +1,7 @@
+# RUW AI 5.1 — Auth hotfix
+
+См. `UPDATE_RUW_AI_5.1_RU.md` для установки и проверки правильного Production deployment.
+
 # RUW AI — Cloudflare Edition
 
 Публичное веб-приложение RUW AI для Cloudflare Workers + Static Assets. Эта сборка не использует Streamlit и не требует Render или Hugging Face Spaces.
