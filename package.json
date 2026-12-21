@@ -1,8 +1,8 @@
 {
   "name": "ruw-ai-cloudflare",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "RUW AI and RuW Studio — Cloudflare Workers full-stack AI chat and game prototyping studio",
+  "description": "RUW AI 3.0 — advanced reasoning chat and game development studio",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"

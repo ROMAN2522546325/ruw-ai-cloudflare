@@ -96,6 +96,26 @@
         </div>
 
         <form id="composer" class="composer">
+          <div class="chat-ai-controls">
+            <label>Режим
+              <select id="chat-mode" aria-label="Режим RUW AI">
+                <option value="general">Универсальный</option><option value="coding">Программирование</option>
+                <option value="tutor">Обучение</option><option value="analyst">Глубокий анализ</option><option value="research">Исследование</option><option value="creative">Креатив</option>
+              </select>
+            </label>
+            <label>Модель
+              <select id="chat-model" aria-label="Модель RUW AI">
+                <option value="openai/gpt-oss-20b" selected>GPT-OSS 20B · Экономная</option>
+                <option value="openai/gpt-oss-120b">GPT-OSS 120B · Максимум</option>
+              </select>
+            </label>
+            <label>Мышление
+              <select id="chat-reasoning" aria-label="Глубина мышления">
+                <option value="low">Быстро</option><option value="medium">Сбалансированно</option><option value="high" selected>Глубокое</option>
+              </select>
+            </label>
+            <span class="chat-control-hint">120B и глубокий режим могут расходовать больше квоты и отвечать дольше.</span>
+          </div>
           <textarea id="message-input" rows="1" maxlength="6000" placeholder="Напиши сообщение RUW AI..." aria-label="Сообщение"></textarea>
           <div class="composer-bottom">
             <div class="composer-tools">
@@ -121,7 +141,10 @@
         </div>
         <div class="studio-toolbar">
           <input id="studio-project-name" class="studio-project-name" maxlength="80" value="Моя первая игра" aria-label="Название проекта" />
+          <button id="studio-undo-button" class="button button-quiet" type="button" disabled>↶ Отменить AI</button>
           <button id="studio-new-button" class="button button-quiet" type="button">Новый</button>
+          <button id="studio-import-button" class="button button-quiet" type="button">Импорт</button>
+          <button id="studio-export-project-button" class="button button-quiet" type="button">Экспорт проекта</button>
           <button id="studio-save-button" class="button button-quiet" type="button">Сохранить в облако</button>
         </div>
       </section>
@@ -133,17 +156,28 @@
           <div class="studio-template-row">
             <select id="studio-template" class="studio-select">
               <option value="blank">Пустой проект</option>
-              <option value="2d">2D Canvas — мини-игра</option>
+              <option value="2d">2D Canvas — аркада</option>
+              <option value="platformer">2D Platformer — платформер</option>
+              <option value="topdown">2D Top-down — вид сверху</option>
               <option value="3d">3D Three.js — сцена</option>
             </select>
             <button id="studio-load-template" class="button button-quiet" type="button">Открыть</button>
           </div>
+          <div class="studio-ai-settings">
+            <label class="studio-label" for="studio-quality-mode">Профиль разработки</label>
+            <select id="studio-quality-mode" class="studio-select"><option value="prototype">Быстрый прототип</option><option value="polished" selected>Качественная сборка</option><option value="debug">Отладка и стабильность</option></select>
+            <label class="studio-label" for="studio-model">Модель ИИ</label>
+            <select id="studio-model" class="studio-select"><option value="openai/gpt-oss-20b" selected>GPT-OSS 20B · Экономная</option><option value="openai/gpt-oss-120b">GPT-OSS 120B · Максимум</option></select>
+            <label class="studio-label" for="studio-reasoning">Глубина мышления ИИ</label>
+            <select id="studio-reasoning" class="studio-select"><option value="medium">Сбалансированно</option><option value="high" selected>Глубокое (рекомендуется)</option></select>
+          </div>
           <label class="studio-label" for="studio-ai-prompt">Опиши игру или задачу</label>
-          <textarea id="studio-ai-prompt" class="studio-prompt" rows="5" maxlength="5000" placeholder="Например: создай 2D-платформер с персонажем, монетами, препятствиями и счётом. Управление — WASD и стрелки."></textarea>
+          <textarea id="studio-ai-prompt" class="studio-prompt" rows="5" maxlength="5000" placeholder="Опиши жанр, камеру, управление, цель, врагов, интерфейс, визуальный стиль и платформу."></textarea>
           <div class="studio-ai-actions">
             <button id="studio-generate-button" class="button button-primary full" type="button">✦ Создать / изменить с ИИ</button>
             <button id="studio-analyze-button" class="button button-quiet full" type="button">Проверить проект на ошибки</button>
             <button id="studio-fix-button" class="button button-quiet full" type="button">Исправить найденные ошибки</button>
+            <button id="studio-auto-fix-button" class="button button-primary full" type="button">✦ Авто: проверить и исправить</button>
           </div>
           <div id="studio-ai-status" class="studio-status" role="status" aria-live="polite">Готов к работе. Выбери шаблон или опиши игру.</div>
           <div class="studio-cloud-row">
@@ -171,6 +205,8 @@
           <div class="studio-preview-toolbar">
             <button id="studio-run-button" class="button button-primary" type="button">▶ Запустить</button>
             <button id="studio-stop-button" class="button button-quiet" type="button">■ Стоп</button>
+            <select id="studio-viewport" class="studio-select" aria-label="Размер предпросмотра"><option value="desktop">Desktop</option><option value="tablet">Tablet</option><option value="mobile">Mobile</option></select>
+            <button id="studio-fullscreen-button" class="button button-quiet" type="button">На весь экран</button>
             <button id="studio-export-button" class="button button-quiet" type="button">Экспорт HTML</button>
           </div>
           <iframe id="studio-preview" title="Изолированный предпросмотр игры" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>

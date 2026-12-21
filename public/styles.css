@@ -10,3 +10,19 @@
 @media(max-width:1150px){.studio-workspace{grid-template-columns:minmax(230px,.8fr) minmax(280px,1fr)}.studio-right{grid-column:1/-1;min-height:600px}.studio-right iframe{min-height:420px}}
 @media(max-width:850px){.studio-layout{margin:14px auto 25px}.studio-topline{display:block}.studio-toolbar{margin-top:13px}.studio-workspace{grid-template-columns:1fr}.studio-left,.studio-center,.studio-right{min-height:0}.studio-right{grid-column:auto}.studio-code-editor{min-height:340px}.studio-right iframe{min-height:390px}.studio-cloud-row{margin-top:12px}}
 @media(max-width:520px){.studio-toolbar{display:grid;grid-template-columns:1fr 1fr}.studio-project-name{grid-column:1/-1;width:100%}.studio-toolbar .button{width:100%}.studio-topline h1{font-size:26px}.studio-right iframe{min-height:320px}.studio-preview-toolbar .button{flex:1}.studio-editor-foot{font-size:8px}}
+
+
+/* RUW AI 3.0 — advanced controls */
+.chat-ai-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:0 6px 10px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.chat-ai-controls label{display:grid;gap:5px;color:#aeb3cc;font-size:10px;font-weight:700}
+.chat-ai-controls select{min-width:145px;background:#111426;border:1px solid var(--line);border-radius:8px;color:#eff0fa;padding:8px 10px;font:11px 'DM Sans',sans-serif}
+.chat-control-hint{font-size:9px;color:#777f9e;line-height:1.4;flex:1;min-width:180px;padding-bottom:7px}
+.message-meta{margin:7px 0 0 2px;color:#747d9c;font-size:9px}
+.message-actions{display:flex;gap:12px;flex-wrap:wrap}
+.studio-ai-settings{display:grid;gap:6px;padding:10px;background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:10px}
+.studio-ai-settings .studio-select{width:100%}
+#studio-viewport{min-width:100px;padding:8px 9px;font-size:10px}
+#studio-preview:fullscreen{width:100%!important;height:100%!important;max-width:none!important;border:0;border-radius:0;background:#fff}
+#studio-preview{transition:width .18s ease}
+.studio-toolbar #studio-undo-button:disabled{opacity:.35;cursor:not-allowed}
+@media(max-width:520px){.chat-ai-controls{align-items:stretch}.chat-ai-controls label{flex:1}.chat-ai-controls select{width:100%;min-width:0}.chat-control-hint{flex-basis:100%}.studio-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.studio-toolbar .button{width:100%}}

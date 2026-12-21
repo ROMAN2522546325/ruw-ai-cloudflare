@@ -23,6 +23,7 @@ const state = {
     savedProjects: [],
     diagnostics: [],
     previewErrors: [],
+    undoStack: [],
     busy: false,
   },
 };
@@ -106,11 +107,17 @@ function renderMessages() {
       const actions = document.createElement('div');
       actions.className = 'message-actions';
       const speak = document.createElement('button');
-      speak.className = 'speak-button';
-      speak.type = 'button';
-      speak.textContent = '🔊 Озвучить ответ';
+      speak.className = 'speak-button'; speak.type = 'button'; speak.textContent = '🔊 Озвучить';
       speak.addEventListener('click', () => speakText(message.content));
-      actions.append(speak);
+      const copy = document.createElement('button');
+      copy.className = 'speak-button'; copy.type = 'button'; copy.textContent = '▣ Копировать';
+      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(message.content); toast('Ответ скопирован.'); } catch { toast('Браузер не разрешил копирование.'); } });
+      actions.append(speak, copy);
+      if (message.reasoningEffort || message.model) {
+        const meta = document.createElement('div'); meta.className = 'message-meta';
+        const depth = ({ low: 'быстро', medium: 'сбалансированно', high: 'глубокое' })[message.reasoningEffort] || 'стандарт';
+        meta.textContent = `${message.model || 'RUW AI'} · ${depth} мышление`; body.append(meta);
+      }
       body.append(actions);
       if (Array.isArray(message.sources) && message.sources.length) {
         const sourceList = document.createElement('div');
@@ -335,12 +342,15 @@ async function sendMessage(textValue) {
         messages: apiHistory,
         imageDataUrl: imageData,
         search: $('search-toggle').checked,
+        mode: $('chat-mode')?.value || 'general',
+        model: $('chat-model')?.value || 'openai/gpt-oss-20b',
+        reasoningEffort: $('chat-reasoning')?.value || 'high',
       }),
     });
     const payload = await response.json().catch(() => ({}));
     typing.remove();
     if (!response.ok) throw new Error(payload.error || SYSTEM_ERROR_TEXT);
-    state.messages.push({ role: 'assistant', content: payload.answer || 'Ответ не получен.', sources: payload.sources || [] });
+    state.messages.push({ role: 'assistant', content: payload.answer || 'Ответ не получен.', sources: payload.sources || [], model: payload.model || '', reasoningEffort: payload.reasoningEffort || 'medium' });
     renderMessages();
     await saveChat();
   } catch (error) {
@@ -553,7 +563,18 @@ function frame(now) {
 }
 requestAnimationFrame(frame);`,
   },
+  platformer: {
+    html: '<main class="platformer"><header><h1>Skybound</h1><p>Прыгай по платформам · Собирай звёзды · Доберись до флага</p></header><canvas id="platform" width="900" height="500"></canvas><p class="hint">A/D или ←/→ — движение, W/↑/Пробел — прыжок, R — рестарт</p></main>',
+    css: 'body{margin:0;padding:20px;background:#10182d;color:#eef3ff;font:15px system-ui}.platformer{max-width:960px;margin:auto}header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{margin:0;color:#9be2ff}p{color:#a7b7d2}canvas{display:block;width:100%;height:auto;background:linear-gradient(#162f55,#4d86a0);border-radius:16px;border:1px solid #6c93b8}.hint{text-align:center;font-size:13px}',
+    js: `const canvas=document.querySelector('#platform'),ctx=canvas.getContext('2d');const keys=new Set();let player={x:70,y:390,w:30,h:42,vx:0,vy:0,onGround:false};let stars=[{x:250,y:300},{x:510,y:220},{x:760,y:150}],score=0,dead=false;const platforms=[{x:0,y:450,w:900,h:50},{x:150,y:370,w:130,h:16},{x:330,y:310,w:130,h:16},{x:510,y:250,w:130,h:16},{x:690,y:190,w:120,h:16}];addEventListener('keydown',e=>{keys.add(e.key.toLowerCase());if([' ','arrowup','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault();if(e.key.toLowerCase()==='r')reset();});addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));function reset(){player={x:70,y:390,w:30,h:42,vx:0,vy:0,onGround:false};score=0;dead=false;stars=[{x:250,y:300},{x:510,y:220},{x:760,y:150}];}function frame(){requestAnimationFrame(frame);const left=keys.has('a')||keys.has('arrowleft'),right=keys.has('d')||keys.has('arrowright'),jump=keys.has('w')||keys.has('arrowup')||keys.has(' ');if(!dead){player.vx=((right?1:0)-(left?1:0))*3.7;player.x=Math.max(0,Math.min(870,player.x+player.vx));if(jump&&player.onGround){player.vy=-11;player.onGround=false;}const oldY=player.y;player.vy=Math.min(13,player.vy+.48);player.y+=player.vy;player.onGround=false;for(const p of platforms){if(player.vy>=0&&oldY+player.h<=p.y+3&&player.y+player.h>=p.y&&player.x+player.w>p.x&&player.x<p.x+p.w){player.y=p.y-player.h;player.vy=0;player.onGround=true;}}for(let i=stars.length-1;i>=0;i--){const s=stars[i];if(Math.hypot(player.x+15-s.x,player.y+15-s.y)<25){stars.splice(i,1);score++;}}if(player.y>540)dead=true;}ctx.clearRect(0,0,900,500);ctx.fillStyle='#ffe18a';for(let i=0;i<80;i++){ctx.globalAlpha=.25+(i%3)*.2;ctx.fillRect((i*137)%900,(i*71)%260,2,2);}ctx.globalAlpha=1;for(const p of platforms){ctx.fillStyle='#315b6d';ctx.fillRect(p.x,p.y,p.w,p.h);ctx.fillStyle='#80d6ad';ctx.fillRect(p.x,p.y,p.w,5);}for(const s of stars){ctx.beginPath();ctx.arc(s.x,s.y,9,0,Math.PI*2);ctx.fillStyle='#ffe16b';ctx.fill();}ctx.fillStyle='#8fe2ff';ctx.fillRect(player.x,player.y,player.w,player.h);ctx.fillStyle='#11233c';ctx.fillRect(player.x+18,player.y+9,5,5);ctx.fillStyle='#fff';ctx.font='20px system-ui';ctx.fillText('Звёзды: '+score,22,32);if(dead||stars.length===0){ctx.fillStyle='#06101ddd';ctx.fillRect(0,0,900,500);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.font='bold 34px system-ui';ctx.fillText(dead?'Попробуй ещё раз':'Уровень пройден!',450,235);ctx.font='18px system-ui';ctx.fillText('Нажми R для рестарта',450,275);ctx.textAlign='left';}}requestAnimationFrame(frame);`
+  },
+  topdown: {
+    html: '<main class="arena"><header><h1>Neon Arena</h1><strong>Собрано: <span id="score">0</span></strong></header><canvas id="arena" width="900" height="560"></canvas><p>WASD / стрелки — движение. Собирай светящиеся ядра.</p></main>',
+    css: 'body{margin:0;padding:20px;background:#090f20;color:#eff4ff;font:15px system-ui}.arena{max-width:960px;margin:auto}header{display:flex;justify-content:space-between;align-items:center}h1{color:#9fe9ff}strong{background:#1b2947;padding:10px 14px;border-radius:10px}canvas{display:block;width:100%;height:auto;background:radial-gradient(circle at center,#1a2e50,#0a1225);border:1px solid #32486d;border-radius:16px}p{text-align:center;color:#99aac6}',
+    js: `const c=document.querySelector('#arena'),ctx=c.getContext('2d'),scoreEl=document.querySelector('#score'),keys=new Set();let player={x:450,y:280,r:17},score=0,last=performance.now(),orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));addEventListener('keydown',e=>keys.add(e.key.toLowerCase()));addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.04);last=now;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0),len=Math.hypot(dx,dy)||1;player.x=Math.max(player.r,Math.min(c.width-player.r,player.x+dx/len*250*dt));player.y=Math.max(player.r,Math.min(c.height-player.r,player.y+dy/len*250*dt));for(let i=orbs.length-1;i>=0;i--)if(Math.hypot(player.x-orbs[i].x,player.y-orbs[i].y)<player.r+orbs[i].r){orbs.splice(i,1);score++;scoreEl.textContent=score;if(orbs.length===0)orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));}ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle='#21395f';for(let x=0;x<c.width;x+=45){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,c.height);ctx.stroke();}for(let y=0;y<c.height;y+=45){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(c.width,y);ctx.stroke();}for(const o of orbs){ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,Math.PI*2);ctx.fillStyle='#ffe47a';ctx.shadowColor='#ffe47a';ctx.shadowBlur=18;ctx.fill();}ctx.shadowBlur=15;ctx.shadowColor='#79e0ff';ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,Math.PI*2);ctx.fillStyle='#79e0ff';ctx.fill();ctx.shadowBlur=0;}requestAnimationFrame(frame);`
+  },
   '3d': {
+    html: '<div id="scene" style="width:100%;height:520px;overflow:hidden;border-radius:16px"></div><p style="text-align:center;color:#8da5c2">Перетаскивай мышью для вращения камеры.</p>',  '3d': {
     html: '<div class="scene-ui"><h1>RuW 3D Playground</h1><p>Вращающаяся 3D-сцена. Перетащи мышью, чтобы повернуть камеру.</p><div id="scene" class="scene"></div></div><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>',
     css: 'body{margin:0;background:#0b1222;color:#eef3ff;font-family:system-ui,sans-serif}.scene-ui{padding:18px}.scene-ui h1{margin:0 0 6px}.scene-ui p{color:#9eafca}.scene{width:100%;height:min(68vh,620px);min-height:360px;overflow:hidden;border:1px solid #344d71;border-radius:16px;background:radial-gradient(circle at 50% 35%,#263d63,#0a1020)}.scene canvas{display:block;width:100%;height:100%}',
     js: `const host = document.querySelector('#scene');
@@ -585,6 +606,18 @@ animate();`,
 
 function studioFiles() {
   return { html: state.studio.html, css: state.studio.css, js: state.studio.js };
+}
+function studioSnapshot() { return { ...studioFiles(), name: $('studio-project-name')?.value || 'Проект' }; }
+function updateUndoButton() { const button = $('studio-undo-button'); if (button) button.disabled = state.studio.undoStack.length === 0 || state.studio.busy; }
+function pushStudioUndo() {
+  const snapshot = studioSnapshot(); const last = state.studio.undoStack.at(-1);
+  if (last && last.html === snapshot.html && last.css === snapshot.css && last.js === snapshot.js && last.name === snapshot.name) return;
+  state.studio.undoStack.push(snapshot); state.studio.undoStack = state.studio.undoStack.slice(-20); updateUndoButton();
+}
+function undoStudioChange() {
+  const snapshot = state.studio.undoStack.pop(); if (!snapshot) return;
+  state.studio.html = snapshot.html; state.studio.css = snapshot.css; state.studio.js = snapshot.js;
+  $('studio-project-name').value = snapshot.name || 'Проект'; updateStudioEditor(); persistStudioLocal(); runStudioPreview(); updateUndoButton(); toast('Предыдущее состояние проекта восстановлено.');
 }
 function setStudioStatus(message, isError = false) {
   const node = $('studio-ai-status');
@@ -632,7 +665,8 @@ function restoreStudioLocal() {
   } catch { /* Ignore damaged local draft. */ }
   updateStudioEditor();
 }
-function setStudioFiles(files) {
+function setStudioFiles(files, recordHistory = true) {
+  if (recordHistory) pushStudioUndo();
   state.studio.html = String(files.html ?? '');
   state.studio.css = String(files.css ?? '');
   state.studio.js = String(files.js ?? '');
@@ -667,8 +701,10 @@ function createPreviewDocument() {
       };
       addEventListener('error', (event) => send('error', event.message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : ''));
       addEventListener('unhandledrejection', (event) => send('error', 'Необработанная Promise-ошибка', event.reason?.stack || event.reason?.message || event.reason));
-      const originalError = console.error.bind(console);
-      console.error = (...args) => { const line = args.map(x => { if (typeof x === 'string') return x; try { return JSON.stringify(x); } catch { return String(x); } }).join(' '); send('console', line); originalError(...args); };
+      const stringify = (args) => args.map(x => { if (typeof x === 'string') return x; try { return JSON.stringify(x); } catch { return String(x); } }).join(' ');
+      const originalError = console.error.bind(console), originalWarn = console.warn.bind(console);
+      console.error = (...args) => { send('error', stringify(args)); originalError(...args); };
+      console.warn = (...args) => { send('warning', stringify(args)); originalWarn(...args); };
       addEventListener('load', () => send('ready', 'Предпросмотр запущен'));
     })();
     </script>`;
@@ -677,12 +713,40 @@ function createPreviewDocument() {
   const script = `<script>${escapeForInlineTag(state.studio.js, 'script')}</script>`;
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${csp}${style}${monitor}</head><body>${state.studio.html}${script}</body></html>`;
 }
+function collectLocalDiagnostics() {
+  const findings = [], { html, css, js } = studioFiles();
+  if (!html.trim()) findings.push('HTML: документ пуст — добавь контейнер игры или интерфейс.');
+  if (!js.trim()) findings.push('JavaScript: файл пуст; интерактивность не будет работать.');
+  else { try { new Function(js); } catch (error) { findings.push(`JavaScript: ошибка синтаксиса — ${error.message}`); } }
+  const opens = (css.match(/{/g) || []).length, closes = (css.match(/}/g) || []).length;
+  if (opens !== closes) findings.push(`CSS: не совпадает количество фигурных скобок (${opens}/${closes}).`);
+  const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]);
+  const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+  if (duplicates.length) findings.push(`HTML: повторяются id: ${[...new Set(duplicates)].join(', ')}. Уникальные id упрощают и делают надёжнее поиск элементов.`);
+  const knownIds = new Set(ids);
+  const selectors = [
+    ...[...js.matchAll(/getElementById\s*\(\s*['"]([A-Za-z][\w:-]*)['"]/g)].map(match => match[1]),
+    ...[...js.matchAll(/querySelector(?:All)?\s*\(\s*['"]#([A-Za-z][\w:-]*)['"]/g)].map(match => match[1]),
+  ];
+  const missing = [...new Set(selectors.filter(id => !knownIds.has(id)))];
+  if (missing.length) findings.push(`JavaScript: проверь селекторы ${missing.slice(0, 8).map(id => `#${id}`).join(', ')} — соответствующие id не найдены в HTML. Если элемент создаётся динамически, это предупреждение можно игнорировать.`);
+  if (/\beval\s*\(/.test(js)) findings.push('Безопасность: найден eval(); по возможности замени его явной логикой.');
+  if (/\bdocument\.write\s*\(/.test(js)) findings.push('Совместимость: document.write() может перезаписать страницу. Используй DOM API.');
+  if (/^\s*(?:import\s|export\s)/m.test(js)) findings.push('Запуск: редактор выполняет классический JavaScript, а не ES-модуль. Убери import/export или собери код в один файл.');
+  if (/\bsetInterval\s*\(/.test(js) && !/\bclearInterval\s*\(/.test(js)) findings.push('Производительность: найден setInterval без clearInterval. Проверь остановку таймера при паузе и перезапуске игры.');
+  if (/\brequestAnimationFrame\s*\(/.test(js) && !/\bcancelAnimationFrame\s*\(/.test(js)) findings.push('Игровой цикл: используется requestAnimationFrame без cancelAnimationFrame. Добавь остановку цикла при завершении/перезапуске игры.');
+  if (js.length > 70000 || html.length > 50000 || css.length > 50000) findings.push('Размер: один из файлов очень большой. Подумай о разделении кода.');
+  return findings;
+}
+function applyStudioViewport() {
+  const frame = $('studio-preview'), viewport = $('studio-viewport')?.value || 'desktop';
+  frame.style.width = ({ desktop: '100%', tablet: '768px', mobile: '390px' })[viewport];
+  frame.style.maxWidth = '100%'; frame.style.marginInline = 'auto';
+}
 function runStudioPreview() {
-  const frame = $('studio-preview');
-  frame.srcdoc = createPreviewDocument();
-  state.studio.previewErrors = [];
-  setStudioDiagnostics([]);
-  setStudioStatus('Игра перезапущена в изолированном предпросмотре. Если возникнут ошибки, они появятся справа.');
+  const frame = $('studio-preview'); frame.srcdoc = createPreviewDocument(); state.studio.previewErrors = [];
+  const localFindings = collectLocalDiagnostics(); setStudioDiagnostics(localFindings, localFindings.length > 0); applyStudioViewport();
+  setStudioStatus(localFindings.length ? 'Предпросмотр запущен с замечаниями предварительной проверки. Смотри диагностику справа.' : 'Игра перезапущена в изолированном предпросмотре. Проверь результат.');
 }
 function stopStudioPreview() {
   $('studio-preview').srcdoc = '<!doctype html><html><body style="font:14px system-ui;padding:24px;color:#334155">Предпросмотр остановлен. Нажми «Запустить», чтобы продолжить.</body></html>';
@@ -691,19 +755,16 @@ function stopStudioPreview() {
 window.addEventListener('message', (event) => {
   const frame = $('studio-preview');
   if (!frame || event.source !== frame.contentWindow || event.data?.source !== 'ruw-studio-preview') return;
-  const item = `${event.data.kind === 'console' ? 'Console' : 'Runtime'}: ${event.data.message}${event.data.detail ? `\n${event.data.detail}` : ''}`;
-  if (event.data.kind === 'ready') {
-    if (state.studio.previewErrors.length === 0) setStudioStatus('Предпросмотр запущен. Играй и проверяй результат.');
-    return;
-  }
-  state.studio.previewErrors.push(item);
-  state.studio.previewErrors = state.studio.previewErrors.slice(-20);
-  setStudioDiagnostics(state.studio.previewErrors, true);
-  setStudioStatus('В предпросмотре обнаружена ошибка. Нажми «Исправить найденные ошибки», чтобы передать её ИИ.', true);
+  if (event.data.kind === 'ready') { if (state.studio.previewErrors.length === 0) setStudioStatus('Предпросмотр запущен. Играй и проверяй результат.'); return; }
+  const label = event.data.kind === 'warning' ? 'Предупреждение' : event.data.kind === 'error' ? 'Ошибка' : 'Console';
+  const item = `${label}: ${event.data.message}${event.data.detail ? `\n${event.data.detail}` : ''}`;
+  state.studio.previewErrors.push(item); state.studio.previewErrors = state.studio.previewErrors.slice(-30);
+  setStudioDiagnostics([...collectLocalDiagnostics(), ...state.studio.previewErrors], event.data.kind === 'error');
+  setStudioStatus(event.data.kind === 'error' ? 'В предпросмотре обнаружена ошибка. Передай её ИИ кнопкой «Исправить».' : 'В консоли предпросмотра есть замечание.', event.data.kind === 'error');
 });
 function studioSetBusy(busy) {
   state.studio.busy = busy;
-  ['studio-generate-button','studio-analyze-button','studio-fix-button','studio-save-button','studio-load-cloud-button'].forEach((id) => { const node = $(id); if (node) node.disabled = busy; });
+  ['studio-generate-button','studio-analyze-button','studio-fix-button','studio-auto-fix-button','studio-save-button','studio-load-cloud-button','studio-undo-button'].forEach((id) => { const node = $(id); if (node) node.disabled = busy; });
 }
 async function callStudioAI(action) {
   if (state.studio.busy) return;
@@ -721,7 +782,10 @@ async function callStudioAI(action) {
         prompt,
         projectName: $('studio-project-name').value.trim() || 'Новая игра',
         ...studioFiles(),
-        diagnostics: state.studio.previewErrors.length ? state.studio.previewErrors : state.studio.diagnostics,
+        reasoningEffort: $('studio-reasoning')?.value || 'high',
+        studioModel: $('studio-model')?.value || 'openai/gpt-oss-20b',
+        qualityMode: $('studio-quality-mode')?.value || 'polished',
+        diagnostics: [...state.studio.diagnostics, ...state.studio.previewErrors].slice(-40),
       }),
     });
     const payload = await response.json().catch(() => ({}));
@@ -742,6 +806,22 @@ async function callStudioAI(action) {
     studioSetBusy(false);
   }
 }
+async function autoDiagnoseAndFix() {
+  if (state.studio.busy) return;
+  const findingsBeforeAI = [...state.studio.diagnostics, ...state.studio.previewErrors];
+  toast('Запускаю диагностику. Если найду проблемы — передам их на исправление.');
+  await callStudioAI('diagnose');
+  const combinedFindings = [...new Set([...findingsBeforeAI, ...state.studio.diagnostics, ...state.studio.previewErrors])];
+  if (!combinedFindings.length) {
+    setStudioStatus('Проверка завершена: явных проблем не найдено. Это не заменяет ручное тестирование игры.');
+    toast('Явных проблем не найдено. Проверь основные игровые сценарии вручную.');
+    return;
+  }
+  setStudioDiagnostics(combinedFindings, true);
+  $('studio-ai-prompt').value = 'Исправь перечисленные проблемы и сохрани существующую игровую механику. После исправления проверь согласованность HTML, CSS и JavaScript.';
+  await callStudioAI('fix');
+}
+
 async function loadStudioCloudList() {
   if (!state.supabase || !state.user) return;
   const select = $('studio-saved-projects');
@@ -807,9 +887,27 @@ function exportStudioHtml() {
   const link = document.createElement('a'); link.href = url; link.download = `${($('studio-project-name').value || 'ruw-game').replace(/[^a-z0-9а-яё_-]+/gi, '-').slice(0,50)}.html`; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+function downloadJson(data, filename) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+function exportStudioProject() {
+  const safeName = ($('studio-project-name').value || 'ruw-project').replace(/[^a-z0-9а-яё_-]+/gi, '-').slice(0, 50);
+  downloadJson({ format: 'ruw-studio-project', version: 1, name: $('studio-project-name').value || 'Проект', exportedAt: new Date().toISOString(), files: studioFiles() }, `${safeName}.ruw-project.json`);
+  toast('Исходники проекта экспортированы в JSON.');
+}
+function importStudioProject(file) {
+  if (!file) return; if (file.size > 2 * 1024 * 1024) return toast('Файл проекта больше 2 МБ.');
+  const reader = new FileReader(); reader.onload = () => {
+    try { const data = JSON.parse(String(reader.result || '{}')); const files = data.files || data;
+      if (![files.html, files.css, files.js].every(value => typeof value === 'string')) throw new Error('В файле должны быть строки html, css и js.');
+      pushStudioUndo(); $('studio-project-name').value = String(data.name || 'Импортированный проект').slice(0, 80); setStudioFiles(files, false); runStudioPreview(); toast('Проект импортирован. Проверь его перед запуском.');
+    } catch (error) { toast(`Не удалось импортировать проект: ${error.message}`); }
+  }; reader.readAsText(file);
+}
 function loadStudioTemplate(name) {
   const template = STUDIO_TEMPLATES[name] || STUDIO_TEMPLATES.blank;
-  $('studio-project-name').value = name === '2d' ? '2D Crystal Runner' : name === '3d' ? '3D Playground' : 'Новая игра';
+  $('studio-project-name').value = name === '2d' ? '2D Crystal Runner' : name === 'platformer' ? '2D Platformer' : name === 'topdown' ? '2D Top-down Arena' : name === '3d' ? '3D Playground' : 'Новая игра';
   state.studio.currentId = null;
   setStudioFiles(template);
   runStudioPreview();
@@ -834,8 +932,20 @@ $('studio-load-template').addEventListener('click', () => loadStudioTemplate($('
 $('studio-generate-button').addEventListener('click', () => callStudioAI('generate'));
 $('studio-analyze-button').addEventListener('click', () => callStudioAI('diagnose'));
 $('studio-fix-button').addEventListener('click', () => callStudioAI('fix'));
+$('studio-auto-fix-button').addEventListener('click', autoDiagnoseAndFix);
 $('studio-save-button').addEventListener('click', saveStudioCloud);
 $('studio-load-cloud-button').addEventListener('click', loadStudioCloud);
 $('studio-export-button').addEventListener('click', exportStudioHtml);
+$('studio-undo-button').addEventListener('click', undoStudioChange);
+$('studio-export-project-button').addEventListener('click', exportStudioProject);
+$('studio-import-button').addEventListener('click', () => $('studio-import-input').click());
+$('studio-import-input').addEventListener('change', (event) => { importStudioProject(event.target.files?.[0]); event.target.value = ''; });
+$('studio-viewport').addEventListener('change', applyStudioViewport);
+$('studio-fullscreen-button').addEventListener('click', async () => { try { await $('studio-preview').requestFullscreen(); } catch { toast('Не удалось открыть предпросмотр на весь экран.'); } });
+$('studio-code-editor').addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); $('studio-run-button').click(); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveStudioCloud(); }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); callStudioAI('fix'); }
+});
 
 init();
