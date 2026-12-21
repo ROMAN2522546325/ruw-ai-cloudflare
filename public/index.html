@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#17172b" />
   <meta name="description" content="RUW AI — твой личный ИИ-помощник." />
   <title>RUW AI — твой ИИ-помощник</title>
-  <meta name="ruw-ai-version" content="5.2.0" />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5.2.0" />
-  <link rel="stylesheet" href="/styles.css?v=5.2.0" />
+  <meta name="ruw-ai-version" content="5.3.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5.3.0" />
+  <link rel="stylesheet" href="/styles.css?v=5.3.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -219,7 +219,7 @@
             <button id="studio-fullscreen-button" class="button button-quiet" type="button">На весь экран</button>
             <button id="studio-export-button" class="button button-quiet" type="button">Экспорт HTML</button>
           </div>
-          <iframe id="studio-preview" title="Изолированный предпросмотр игры" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+          <iframe id="studio-preview" title="Изолированный предпросмотр игры" sandbox="allow-scripts" allow="fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe>
           <div class="studio-diagnostics-wrap">
             <div class="studio-diagnostics-heading"><strong>Ошибки и диагностика</strong><span id="studio-error-count" class="studio-error-count">0</span></div>
             <div id="studio-diagnostics" class="studio-diagnostics">Ошибки выполнения появятся здесь после запуска игры. Нажми «Проверить проект на ошибки» для анализа ИИ.</div>
@@ -233,6 +233,6 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input id="studio-import-input" class="visually-hidden" type="file" accept="application/json,.json" />
-  <script type="module" src="/app.js?v=5.2.0"></script>
+  <script type="module" src="/app.js?v=5.3.0"></script>
 </body>
 </html>

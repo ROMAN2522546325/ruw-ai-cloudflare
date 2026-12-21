@@ -1,5 +1,5 @@
 const SUPABASE_SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-const RUW_AI_VERSION = '5.2.0';
+const RUW_AI_VERSION = '5.3.0';
 console.info(`[RUW AI] Client ${RUW_AI_VERSION} loaded`);
 
 const $ = (id) => document.getElementById(id);
@@ -778,10 +778,11 @@ requestAnimationFrame(frame);`,
     js: `const c=document.querySelector('#arena'),ctx=c.getContext('2d'),scoreEl=document.querySelector('#score'),keys=new Set();let player={x:450,y:280,r:17},score=0,last=performance.now(),orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));addEventListener('keydown',e=>keys.add(e.key.toLowerCase()));addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.04);last=now;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0),len=Math.hypot(dx,dy)||1;player.x=Math.max(player.r,Math.min(c.width-player.r,player.x+dx/len*250*dt));player.y=Math.max(player.r,Math.min(c.height-player.r,player.y+dy/len*250*dt));for(let i=orbs.length-1;i>=0;i--)if(Math.hypot(player.x-orbs[i].x,player.y-orbs[i].y)<player.r+orbs[i].r){orbs.splice(i,1);score++;scoreEl.textContent=score;if(orbs.length===0)orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));}ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle='#21395f';for(let x=0;x<c.width;x+=45){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,c.height);ctx.stroke();}for(let y=0;y<c.height;y+=45){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(c.width,y);ctx.stroke();}for(const o of orbs){ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,Math.PI*2);ctx.fillStyle='#ffe47a';ctx.shadowColor='#ffe47a';ctx.shadowBlur=18;ctx.fill();}ctx.shadowBlur=15;ctx.shadowColor='#79e0ff';ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,Math.PI*2);ctx.fillStyle='#79e0ff';ctx.fill();ctx.shadowBlur=0;}requestAnimationFrame(frame);`
   },
   '3d': {
-    html: '<div class="scene-ui"><h1>RuW 3D Playground</h1><p>Вращающаяся 3D-сцена. Перетащи мышью, чтобы повернуть камеру.</p><div id="scene" class="scene"></div></div><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>',
+    html: '<div class="scene-ui"><h1>RuW 3D Playground</h1><p>Вращающаяся 3D-сцена. Перетащи мышью, чтобы повернуть камеру.</p><div id="scene" class="scene"></div></div>',
     css: 'body{margin:0;background:#0b1222;color:#eef3ff;font-family:system-ui,sans-serif}.scene-ui{padding:18px}.scene-ui h1{margin:0 0 6px}.scene-ui p{color:#9eafca}.scene{width:100%;height:min(68vh,620px);min-height:360px;overflow:hidden;border:1px solid #344d71;border-radius:16px;background:radial-gradient(circle at 50% 35%,#263d63,#0a1020)}.scene canvas{display:block;width:100%;height:100%}',
-    js: `const host = document.querySelector('#scene');
-if (!window.THREE) { throw new Error('Не удалось загрузить Three.js. Проверь подключение к CDN и перезапусти предпросмотр.'); }
+    js: `import * as THREE from 'three';
+const host = document.querySelector('#scene');
+if (!host) throw new Error('В HTML не найден контейнер #scene.');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x101b31);
 const camera = new THREE.PerspectiveCamera(60, host.clientWidth / host.clientHeight, 0.1, 100);
@@ -912,6 +913,49 @@ function escapeForInlineTag(value, tag) {
   const closeTag = new RegExp(`</${tag}`, 'ig');
   return String(value).replace(closeTag, `<\\/${tag}`);
 }
+function normalizeStudioMarkup(markup) {
+  let html = String(markup || '');
+  const removedLocalScripts = [];
+  // The Studio editor has one canonical JavaScript file (game.js). Remove stale
+  // local script references emitted by generators; otherwise srcdoc requests /script.js
+  // from the production site and reports a 404 while the editor code is already injected.
+  html = html.replace(/<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi, (whole, attrs) => {
+    const sourceMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+    if (!sourceMatch) return whole;
+    const src = sourceMatch[1] || sourceMatch[2] || sourceMatch[3] || '';
+    let parsed;
+    try { parsed = new URL(src, location.href); } catch { return whole; }
+    const sameOrigin = parsed.origin === location.origin;
+    const file = parsed.pathname.split('/').pop().toLowerCase();
+    if (sameOrigin && /^(?:script|game|main|app|index)\.js$/.test(file)) {
+      removedLocalScripts.push(src);
+      return '';
+    }
+    return whole;
+  });
+  // The CSS editor is authoritative; remove common local stylesheet links to avoid 404s.
+  html = html.replace(/<link\b([^>]*)\bhref\s*=\s*(["'])([^"']+)\2([^>]*)>/gi, (whole, before, quote, href) => {
+    let parsed;
+    try { parsed = new URL(href, location.href); } catch { return whole; }
+    const sameOrigin = parsed.origin === location.origin;
+    const file = parsed.pathname.split('/').pop().toLowerCase();
+    return sameOrigin && /^(?:style|styles)\.css$/.test(file) ? '' : whole;
+  });
+  // Inline scripts that contain static imports/exports must also be modules.
+  html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (whole, attrs, code) => {
+    if (/\bsrc\s*=|\btype\s*=\s*["'](?:application\/(?:json|ld\+json)|importmap)["']/i.test(attrs)) return whole;
+    const moduleCode = /(^|\n)\s*(?:import\s+(?:[\w*{]|["'])|export\s+(?:\*|\{|default|const|let|var|function|class))/m.test(code);
+    if (!moduleCode) return whole;
+    const cleanAttrs = attrs.replace(/\s*type\s*=\s*(["'])[^"']*\1/ig, '');
+    return `<script${cleanAttrs} type="module">${escapeForInlineTag(code, 'script')}</script>`;
+  });
+  return { html, removedLocalScripts };
+}
+
+function studioUsesModules(code) {
+  return /(^|\n)\s*(?:import\s+(?:[\w*{]|["'])|export\s+(?:\*|\{|default|const|let|var|function|class))/m.test(String(code || ''));
+}
+
 function createPreviewDocument() {
   const monitor = `
     <script>
@@ -919,31 +963,49 @@ function createPreviewDocument() {
       const send = (kind, message, detail = '') => {
         try { parent.postMessage({ source: 'ruw-studio-preview', kind, message: String(message || 'Ошибка'), detail: String(detail || '').slice(0, 1800) }, '*'); } catch {}
       };
-      addEventListener('error', (event) => send('error', event.message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : ''));
-      addEventListener('unhandledrejection', (event) => send('error', 'Необработанная Promise-ошибка', event.reason?.stack || event.reason?.message || event.reason));
       addEventListener('error', (event) => {
+        if (event.message || event.error) {
+          send('error', event.message || event.error?.message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : '');
+          return;
+        }
         if (event.target && event.target !== window) {
           const resource = event.target.src || event.target.href || event.target.tagName || 'ресурс';
           send('warning', 'Не удалось загрузить ресурс', resource);
         }
       }, true);
+      addEventListener('unhandledrejection', (event) => send('error', 'Необработанная Promise-ошибка', event.reason?.stack || event.reason?.message || event.reason));
       const stringify = (args) => args.map(x => { if (typeof x === 'string') return x; try { return JSON.stringify(x); } catch { return String(x); } }).join(' ');
-      const originalError = console.error.bind(console), originalWarn = console.warn.bind(console);
+      const originalError = console.error.bind(console), originalWarn = console.warn.bind(console), originalLog = console.log.bind(console);
       console.error = (...args) => { send('error', stringify(args)); originalError(...args); };
       console.warn = (...args) => { send('warning', stringify(args)); originalWarn(...args); };
+      console.log = (...args) => { send('log', stringify(args)); originalLog(...args); };
       addEventListener('load', () => send('ready', 'Предпросмотр запущен'));
     })();
     </script>`;
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data: blob: https:; media-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">`;
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob: https:; media-src data: blob: https:; connect-src https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; object-src 'none'; frame-src 'none'; base-uri 'none'">`;
+  const importMap = `<script type="importmap">${JSON.stringify({ imports: {
+    three: 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
+    'three/addons/': 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/',
+    'three/examples/jsm/': 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/'
+  } })}</script>`;
   const style = `<style>${escapeForInlineTag(state.studio.css, 'style')}</style>`;
-  const script = `<script>${escapeForInlineTag(state.studio.js, 'script')}</script>`;
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${csp}${style}${monitor}</head><body>${state.studio.html}${script}</body></html>`;
+  const normalized = normalizeStudioMarkup(state.studio.html);
+  const moduleScript = `<script type="module">${escapeForInlineTag(state.studio.js, 'script')}</script>`;
+  const removedNotice = normalized.removedLocalScripts.length
+    ? `<script>parent.postMessage({source:'ruw-studio-preview',kind:'warning',message:'Локальная ссылка на script.js/game.js удалена: основной код берётся из вкладки game.js RuW Studio.',detail:${JSON.stringify(normalized.removedLocalScripts.join(', '))}},'*');</script>`
+    : '';
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${csp}${importMap}${style}${monitor}</head><body>${normalized.html}${removedNotice}${moduleScript}</body></html>`;
 }
 function collectLocalDiagnostics() {
   const findings = [], { html, css, js } = studioFiles();
   if (!html.trim()) findings.push('HTML: документ пуст — добавь контейнер игры или интерфейс.');
   if (!js.trim()) findings.push('JavaScript: файл пуст; интерактивность не будет работать.');
-  else { try { new Function(js); } catch (error) { findings.push(`JavaScript: ошибка синтаксиса — ${error.message}`); } }
+  else if (!studioUsesModules(js)) {
+    try { new Function(js); } catch (error) { findings.push(`JavaScript: ошибка синтаксиса — ${error.message}`); }
+  } else {
+    const localImports = [...js.matchAll(/(?:\bfrom\s*|\bimport\s*|\bimport\s*\(\s*)['"]((?:\.\.?\/|\/)[^'"]+\.js(?:[?#][^'"]*)?)['"]/g)].map((match) => match[1]);
+    if (localImports.length) findings.push(`ES-модули: обнаружены импорты отдельных локальных файлов (${[...new Set(localImports)].join(', ')}). RuW Studio использует один файл game.js; объедини код модулей в нём или подключай пакет через URL/CDN.`);
+  }
   const opens = (css.match(/{/g) || []).length, closes = (css.match(/}/g) || []).length;
   if (opens !== closes) findings.push(`CSS: не совпадает количество фигурных скобок (${opens}/${closes}).`);
   const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]);
@@ -958,7 +1020,6 @@ function collectLocalDiagnostics() {
   if (missing.length) findings.push(`JavaScript: проверь селекторы ${missing.slice(0, 8).map(id => `#${id}`).join(', ')} — соответствующие id не найдены в HTML. Если элемент создаётся динамически, это предупреждение можно игнорировать.`);
   if (/\beval\s*\(/.test(js)) findings.push('Безопасность: найден eval(); по возможности замени его явной логикой.');
   if (/\bdocument\.write\s*\(/.test(js)) findings.push('Совместимость: document.write() может перезаписать страницу. Используй DOM API.');
-  if (/^\s*(?:import\s|export\s)/m.test(js)) findings.push('Запуск: редактор выполняет классический JavaScript, а не ES-модуль. Убери import/export или собери код в один файл.');
   if (/\bsetInterval\s*\(/.test(js) && !/\bclearInterval\s*\(/.test(js)) findings.push('Производительность: найден setInterval без clearInterval. Проверь остановку таймера при паузе и перезапуске игры.');
   if (/\brequestAnimationFrame\s*\(/.test(js) && !/\bcancelAnimationFrame\s*\(/.test(js)) findings.push('Игровой цикл: используется requestAnimationFrame без cancelAnimationFrame. Добавь остановку цикла при завершении/перезапуске игры.');
   if (typeof DOMParser !== 'undefined') {
@@ -1009,11 +1070,12 @@ window.addEventListener('message', (event) => {
   const frame = $('studio-preview');
   if (!frame || event.source !== frame.contentWindow || event.data?.source !== 'ruw-studio-preview') return;
   if (event.data.kind === 'ready') { if (state.studio.previewErrors.length === 0) setStudioStatus('Предпросмотр запущен. Играй и проверяй результат.'); return; }
+  if (event.data.kind === 'log') return;
   const label = event.data.kind === 'warning' ? 'Предупреждение' : event.data.kind === 'error' ? 'Ошибка' : 'Console';
   const item = `${label}: ${event.data.message}${event.data.detail ? `\n${event.data.detail}` : ''}`;
   state.studio.previewErrors.push(item); state.studio.previewErrors = state.studio.previewErrors.slice(-30);
   setStudioDiagnostics([...collectLocalDiagnostics(), ...state.studio.previewErrors], event.data.kind === 'error');
-  setStudioStatus(event.data.kind === 'error' ? 'В предпросмотре обнаружена ошибка. Передай её ИИ кнопкой «Исправить».' : 'В консоли предпросмотра есть замечание.', event.data.kind === 'error');
+  setStudioStatus(event.data.kind === 'error' ? 'В предпросмотре обнаружена ошибка. Передай её ИИ кнопкой «Исправить».' : 'В предпросмотре есть предупреждение. Проверь ресурс или зависимость.', event.data.kind === 'error');
 });
 function studioSetBusy(busy) {
   state.studio.busy = busy;
@@ -1079,21 +1141,65 @@ async function autoDiagnoseAndFix() {
   await callStudioAI('fix');
 }
 
+async function compressStudioImage(dataUrl, maxSide = 320, quality = 0.52) {
+  const response = await fetch(dataUrl);
+  const sourceBlob = await response.blob();
+  if (typeof createImageBitmap !== 'function') return dataUrl;
+  const bitmap = await createImageBitmap(sourceBlob);
+  try {
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Не удалось создать canvas для сжатия изображения.');
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    let output = canvas.toDataURL('image/jpeg', quality);
+    if (output.length > 88000) {
+      canvas.width = Math.max(1, Math.round(canvas.width * 0.75));
+      canvas.height = Math.max(1, Math.round(canvas.height * 0.75));
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      output = canvas.toDataURL('image/jpeg', 0.42);
+    }
+    return output;
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+function escapeHtmlAttribute(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 async function generateStudioAsset() {
   const prompt = $('studio-ai-prompt').value.trim();
   if (!prompt) return toast('Опиши ассет: например, «пиксельный кристалл на прозрачном фоне».');
   if (state.studio.busy) return;
   studioSetBusy(true);
-  setStudioStatus('Создаю игровой арт-ассет…');
+  setStudioStatus('Создаю игровой арт-ассет через FLUX…');
   try {
-    const dataUrl = await requestGeneratedImage(`Game asset for a browser game: ${prompt}. Single isolated game asset, clean composition, no text, centered subject.`);
-    const blob = await (await fetch(dataUrl)).blob();
-    const path = `${state.user.id}/${crypto.randomUUID()}.jpg`;
-    await uploadBlobToSupabase('ruw-studio-assets', blob, path);
-    const { data } = state.supabase.storage.from('ruw-studio-assets').getPublicUrl(path);
-    const publicUrl = data.publicUrl;
+    const dataUrl = await requestGeneratedImage(`Game asset for a browser game: ${prompt}. Single isolated game asset, clean composition, no text, centered subject, game-ready visual design.`);
+    let assetUrl = '';
+    let storageWarning = '';
+    try {
+      if (!state.supabase || !state.supabaseReady || !state.user) throw new Error('Supabase не подключён.');
+      const blob = await (await fetch(dataUrl)).blob();
+      const path = `${state.user.id}/${crypto.randomUUID()}.jpg`;
+      await uploadBlobToSupabase('ruw-studio-assets', blob, path);
+      const { data, error } = state.supabase.storage.from('ruw-studio-assets').getPublicUrl(path);
+      if (error) throw error;
+      assetUrl = data.publicUrl;
+    } catch (error) {
+      // Do not discard a successfully generated image just because Storage is not configured.
+      // Embed a resized JPEG into this project as a portable fallback.
+      try { assetUrl = await compressStudioImage(dataUrl); } catch { assetUrl = dataUrl; }
+      storageWarning = `Изображение создано и встроено в проект, но не загружено в облачное хранилище: ${error.message}. Для облачной библиотеки выполни ruw_ai_media_schema.sql.`;
+    }
+    if (assetUrl.length > 92_000 && assetUrl.startsWith('data:image/')) throw new Error('Изображение создано, но для его добавления нужно облачное хранилище. Выполни ruw_ai_media_schema.sql в Supabase и повтори генерацию.');
     pushStudioUndo();
-    const assetHtml = `\n<figure class="ruw-generated-asset"><img src="${publicUrl}" alt="Игровой арт-ассет" loading="lazy"><figcaption>Сгенерированный ассет RUW AI</figcaption></figure>\n`;
+    const safeUrl = escapeHtmlAttribute(assetUrl);
+    const safeCaption = escapeHtmlAttribute(prompt.slice(0, 180));
+    const assetHtml = `\n<figure class="ruw-generated-asset"><img src="${safeUrl}" alt="${safeCaption}" loading="lazy"><figcaption>${safeCaption}</figcaption></figure>\n`;
     state.studio.html += assetHtml;
     if (!/\.ruw-generated-asset/.test(state.studio.css)) {
       state.studio.css += '\n.ruw-generated-asset{display:inline-grid;gap:6px;max-width:min(100%,360px);margin:12px;padding:10px;border:1px solid #71809a55;border-radius:14px;background:#111827}.ruw-generated-asset img{display:block;width:100%;height:auto;object-fit:contain;border-radius:9px}.ruw-generated-asset figcaption{font:12px system-ui;color:#94a3b8}\n';
@@ -1101,16 +1207,15 @@ async function generateStudioAsset() {
     updateStudioEditor();
     persistStudioLocal();
     runStudioPreview();
-    setStudioStatus('Арт-ассет создан, сохранён в Supabase Storage и добавлен в HTML проекта.');
-    toast('Арт-ассет добавлен в игру.');
+    setStudioStatus(storageWarning || 'Арт-ассет создан, сохранён в Supabase Storage и добавлен в HTML проекта.', Boolean(storageWarning));
+    toast(storageWarning ? 'Изображение создано и добавлено локально. Облачное сохранение пока не настроено.' : 'Арт-ассет создан и добавлен в игру.');
   } catch (error) {
-    setStudioStatus(`Не удалось создать ассет: ${error.message}. Проверь AI binding и выполни ruw_ai_media_schema.sql.`, true);
+    setStudioStatus(`Не удалось создать ассет: ${error.message}. Проверь AI binding, лимит Workers AI и авторизацию.`, true);
     toast(error.message || 'Ошибка создания ассета.');
   } finally {
     studioSetBusy(false);
   }
 }
-
 async function loadStudioCloudList() {
   if (!state.supabase || !state.supabaseReady || !state.user) return;
   const select = $('studio-saved-projects');
@@ -1172,7 +1277,9 @@ function newStudioProject() {
   persistStudioLocal();
 }
 function exportStudioHtml() {
-  const output = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${$('studio-project-name').value.replace(/[<>]/g, '')}</title><style>${escapeForInlineTag(state.studio.css, 'style')}</style></head><body>${state.studio.html}<script>${escapeForInlineTag(state.studio.js, 'script')}</script></body></html>`;
+  const normalized = normalizeStudioMarkup(state.studio.html);
+  const importMap = `<script type="importmap">${JSON.stringify({ imports: { three: 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js', 'three/addons/': 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/', 'three/examples/jsm/': 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/' } })}</script>`;
+  const output = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${$('studio-project-name').value.replace(/[<>]/g, '')}</title>${importMap}<style>${escapeForInlineTag(state.studio.css, 'style')}</style></head><body>${normalized.html}<script type="module">${escapeForInlineTag(state.studio.js, 'script')}</script></body></html>`;
   const blob = new Blob([output], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a'); link.href = url; link.download = `${($('studio-project-name').value || 'ruw-game').replace(/[^a-z0-9а-яё_-]+/gi, '-').slice(0,50)}.html`; link.click();

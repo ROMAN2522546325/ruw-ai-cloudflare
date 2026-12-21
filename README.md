@@ -1,254 +1,37 @@
-# RUW AI 5.2 — Auth hotfix
+# RUW AI 5.3 — Cloudflare Workers
 
-См. `UPDATE_RUW_AI_5.1_RU.md` для установки и проверки правильного Production deployment.
+RUW AI — chat assistant, image generation and RuW Studio for browser games.
 
-# RUW AI — Cloudflare Edition
+## Main features
+- Supabase authentication and chat/project storage.
+- Groq chat API with supported reasoning effort controls.
+- Tavily web search (optional).
+- Cloudflare Workers AI FLUX.1 Schnell image generation (requires `AI` binding).
+- RuW Studio with HTML/CSS/JavaScript editor, sandboxed preview, JavaScript ES modules, Three.js r160 import map, runtime diagnostics, AI plan/generate/diagnose/fix, undo/redo and project export.
 
-Публичное веб-приложение RUW AI для Cloudflare Workers + Static Assets. Эта сборка не использует Streamlit и не требует Render или Hugging Face Spaces.
+## Deploy
+1. Upload the contents of this folder to the root of your GitHub repository.
+2. Connect the repository to Cloudflare Workers Builds or deploy with Wrangler.
+3. Keep `wrangler.jsonc` as the deployment source of truth.
+4. Add Production variables/secrets: `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`; optional `TAVILY_API_KEY`.
+5. Confirm Workers AI binding `AI` exists.
 
-## Что входит
-
-- чат с Groq (`openai/gpt-oss-20b`);
-- анализ фотографий через Groq Vision (`qwen/qwen3.8-27b`);
-- голосовой ввод через Groq Whisper (`whisper-large-v3-turbo`);
-- озвучивание ответов средствами браузера;
-- интернет-поиск через Tavily;
-- регистрация, вход и личная история чатов через Supabase Auth/Postgres;
-- проверка Supabase access token на серверной стороне перед каждым AI-запросом.
-
-## Важно
-
-Это адаптированная веб-сборка: исходный Streamlit `app.py` нельзя просто загрузить на Cloudflare Workers. Cloudflare запускает `src/worker.js`, а сайт отдаётся из `public/`.
-
-## Требования
-
-- GitHub account;
-- Cloudflare Free account;
-- Groq API key;
-- Supabase project с таблицей из `supabase_schema.sql`;
-- Tavily API key — необязателен, но нужен для интернет-поиска.
-
-## 1. Supabase
-
-Если ты уже создал проект Supabase и выполнил `supabase_schema.sql` ранее, повторно выполнять SQL не нужно. Если таблицу ещё не создавал:
-
-1. Открой Supabase → SQL Editor → New query.
-2. Скопируй весь `supabase_schema.sql`.
-3. Нажми Run.
-4. В Authentication → URL Configuration после публикации сайта добавь адрес Worker в Site URL и Redirect URLs.
-
-Нужны Project URL и publishable key (`sb_publishable_...`). Не используй `sb_secret` или `service_role`.
-
-## 2. Создай отдельный GitHub-репозиторий
-
-Не перезаписывай старый Streamlit-репозиторий: оставь его как резервную копию.
-
-1. Создай новый репозиторий, например `ruw-ai-cloudflare`.
-2. Распакуй архив.
-3. Загрузи в корень репозитория все файлы и папки этой сборки: `wrangler.jsonc`, `package.json`, `src/`, `public/`, `supabase_schema.sql`, `README.md`, `.gitignore`.
-4. Не загружай API-ключи в GitHub.
-
-## 3. Создай Cloudflare Worker из GitHub
-
-1. Открой https://dash.cloudflare.com/ и создай бесплатный аккаунт.
-2. Открой Workers & Pages → Create application → Workers.
-3. Выбери Connect to Git / GitHub.
-4. Разреши Cloudflare Workers & Pages доступ только к новому репозиторию `ruw-ai-cloudflare`.
-5. Выбери репозиторий и ветку `main`.
-6. Build command оставь пустым (сборка фронтенда не требуется).
-7. Deploy command оставь стандартным `npx wrangler deploy`.
-8. Root directory: `/`.
-9. Заверши создание Worker. В репозитории уже есть `wrangler.jsonc`, который указывает entry point и папку статического сайта.
-
-Если интерфейс Cloudflare предлагает только шаблон Worker без GitHub, не вставляй текущий Python-код в редактор. Вернись и выбери вариант подключения существующего Git-репозитория.
-
-## 4. Добавь переменные и секреты
-
-В Cloudflare Dashboard открой созданный Worker → Settings → Variables and Secrets → Add.
-
-Добавь обычные переменные (тип Text):
-
-| Name | Value |
-|---|---|
-| `SUPABASE_URL` | Project URL из Supabase |
-| `SUPABASE_KEY` | Publishable key `sb_publishable_...` |
-| `RUW_AI_MODEL` | `openai/gpt-oss-20b` |
-| `RUW_AI_STUDIO_MODEL` | `openai/gpt-oss-20b` (необязательно; по умолчанию берётся `RUW_AI_MODEL`) |
-| `RUW_AI_VISION_MODEL` | `qwen/qwen3.8-27b` |
-
-Добавь секреты (тип Secret):
-
-| Name | Value |
-|---|---|
-| `GROQ_API_KEY` | Твой ключ Groq, начинается с `gsk_` |
-| `TAVILY_API_KEY` | Ключ Tavily, начинается с `tvly-` (необязательно) |
-
-`SUPABASE_KEY` — публичный publishable key; `GROQ_API_KEY` и `TAVILY_API_KEY` — секреты и не должны находиться в браузере или GitHub.
-
-После добавления переменных нажми Deploy/Save and deploy, если Cloudflare просит подтвердить публикацию.
-
-## 5. Настрой Supabase Auth
-
-После появления адреса Worker вида `https://ruw-ai.<твой-субдомен>.workers.dev`:
-
-1. Открой Supabase → Authentication → URL Configuration.
-2. Установи этот адрес как Site URL.
-3. Добавь этот адрес в Redirect URLs.
-4. Для публичной регистрации оставь подтверждение почты включённым и настрой SMTP провайдера, если стандартной почтовой отправки недостаточно.
-
-## 6. Проверь приложение
-
-Открой URL Worker. Проверь регистрацию, подтверждение email, вход, ответ на обычный вопрос, сохранение истории, загрузку фото, запись голоса и поиск. В браузере для микрофона нужно разрешение на использование микрофона.
-
-## Используемые API
-
-- Groq Chat Completions: `https://api.groq.com/openai/v1/chat/completions`
-- Groq Speech-to-Text: `https://api.groq.com/openai/v1/audio/transcriptions`
-- Tavily Search: `https://api.tavily.com/search`
-- Supabase Auth и PostgREST.
-
-## Ограничения бесплатного запуска
-
-- Cloudflare Workers Free: до 100 000 Worker-запросов в сутки и 10 ms CPU на вызов по текущей документации Cloudflare. Это лимит инфраструктуры сайта, отдельно от квот Groq и Tavily.
-- Вызовы модели и поиск расходуют лимиты API Groq/Tavily. У всех посетителей общего публичного сайта используется общий ключ владельца.
-- Бесплатный Worker и бесплатные API-квоты не означают неограниченное использование. Не публикуй сайт массово без дополнительного rate limiting и мониторинга.
-- История чатов сохраняется в Supabase, а не в локальной файловой системе Cloudflare.
-- Загруженные изображения отправляются на анализ модели, но не сохраняются в таблице истории.
-- Для публичного проекта добавь политику конфиденциальности и условия использования.
-
-## Локальная разработка (необязательно)
-
-Нужен Node.js. Затем в корне проекта:
-
+## Local checks
 ```bash
 npm install
-npx wrangler login
-npx wrangler secret put GROQ_API_KEY
-npx wrangler secret put TAVILY_API_KEY
-npm run dev
+npm run check
 ```
 
-Публичные переменные задаются в Cloudflare Dashboard или в локальном `.dev.vars` (не добавляй этот файл в GitHub).
+## RuW Studio module support
+The editor's `game.js` is the project entry point and executes as a module. Bare imports supported by the import map:
+```js
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+```
+Avoid local imports such as `./script.js`: RuW Studio has one JS editor tab. Put the logic in `game.js` or add an explicit CDN mapping if needed. The preview removes stale same-origin references to `script.js`/`game.js` and injects the editor code.
 
+## Image generation
+The Worker calls `@cf/black-forest-labs/flux-1-schnell` through the Workers AI binding `AI`. No provider API key is required for this binding. The `/api/health` endpoint indicates whether the binding is available.
 
-## RuW Studio (обновление 2.1)
-
-После обновления GitHub-репозитория и успешной публикации Worker:
-
-1. Открой Supabase → SQL Editor → New query.
-2. Выполни файл `studio_schema.sql` (это отдельная миграция; старую таблицу чатов удалять не нужно).
-3. В Cloudflare Worker → Settings → Variables and Secrets добавь обычную переменную `RUW_AI_STUDIO_MODEL` со значением `openai/gpt-oss-20b` (необязательно; по умолчанию используется `RUW_AI_MODEL`).
-4. Сделай Redeploy Worker после обновления кода.
-5. Войди в RUW AI и нажми `RuW Studio` в верхней панели.
-
-### Возможности студии
-
-- HTML/CSS/JavaScript редактор с переключением файлов.
-- 2D Canvas starter и 3D Three.js starter.
-- Изолированный iframe с `sandbox="allow-scripts"` для предпросмотра.
-- Сбор runtime-ошибок JavaScript и сообщений `console.error` из предпросмотра.
-- ИИ-анализ, создание, редактирование и исправление кода через `/api/studio`.
-- Локальный черновик в браузере, облачное хранение пользовательских проектов в `ruw_studio_projects`.
-- Экспорт проекта в один HTML-файл.
-
-### Ограничения безопасности и качества
-
-Предпросмотр изолирован от основного сайта: iframe не получает `allow-same-origin`, а CSP блокирует сетевые запросы из пользовательского проекта. Разрешены inline-скрипты и несколько CDN (в том числе jsDelivr для Three.js). Это снижает риск доступа пользовательского кода к сессии RUW AI, но не делает запуск неизвестного кода абсолютно безопасным: не запускай недоверенные проекты. Для защиты от зависания браузера при бесконечном цикле останови/перезагрузи предпросмотр или вкладку.
-
-RuW Studio помогает находить часть ошибок (ошибки выполнения, необработанные Promise и `console.error`) и проводит AI-ревью исходников. Это не полноценный статический анализатор/отладчик движка: ИИ может пропустить баг или предложить неверное исправление. Всегда запускай и проверяй игру после исправлений.
-
-Для 3D-шаблона Three.js загружается с jsDelivr, поэтому нужен доступ браузера к CDN. Внешние `fetch`/XHR из игры в предпросмотре блокируются политикой CSP. Реальные серверные API потребуют отдельного безопасного backend-endpoint.
-
-
-## RUW AI 3.0 — Advanced Reasoning & Studio Upgrade
-
-### Новое в 3.0
-- Настраиваемая глубина рассуждений в чате: быстро (`low`), сбалансированно (`medium`), глубокое (`high`). Groq поддерживает эти уровни для GPT-OSS 20B и 120B. Скрытые внутренние рассуждения не выводятся в интерфейс; показывается ответ и краткое обоснование.
-- Режимы чата: универсальный, программирование, обучение, глубокий анализ, исследование и креатив.
-- Обновлены системные инструкции: проверка предположений, инженерные критерии, аккуратность с фактами и источниками.
-- В сообщениях ассистента показываются модель и глубина; появилась кнопка копирования.
-- RuW Studio получила профиль разработки (прототип / качественная сборка / отладка), высокий reasoning по умолчанию, предварительную проверку JavaScript/CSS, расширенный сбор runtime-ошибок и warnings, автоматический цикл «проверить → исправить», адаптивный размер предпросмотра и полноэкранный режим.
-- Добавлены шаблоны 2D-платформера и top-down арены, Undo для AI-изменений, импорт/экспорт проекта JSON.
-- Горячие клавиши редактора: Ctrl+Enter (запуск), Ctrl+S (облачное сохранение), Ctrl+Shift+F (AI-исправление).
-
-### Обновление существующего сайта
-1. Распакуй архив v3.0 в отдельную папку.
-2. Открой локальный клон `ruw-ai-cloudflare` в GitHub Desktop.
-3. Скопируй содержимое распакованного архива в корень локального репозитория с заменой файлов. Не создавай вложенную папку внутри репозитория.
-4. Commit to main и Push origin.
-5. Cloudflare автоматически развернёт новый коммит. Дополнительные API-ключи и SQL-миграции для v3.0 не нужны.
-6. Проверь `/api/health`, вход, чат в режиме «Глубокое», затем RuW Studio: 2D/3D шаблон, запуск, диагностика, экспорт JSON и импорт JSON.
-
-### Рекомендуемые переменные Cloudflare
-Существующие значения сохраняются. `RUW_AI_MODEL=openai/gpt-oss-20b` и `RUW_AI_STUDIO_MODEL=openai/gpt-oss-20b` могут оставаться значениями по умолчанию. Выбранная в интерфейсе модель (20B или 120B) передаётся серверу и проверяется по списку разрешённых моделей. Дополнительная переменная не требуется.
-
-### Ограничения
-- Уровень `high` использует больше токенов/вычислений и может расходовать квоту API быстрее; он не гарантирует идеальную точность.
-- Groq может применять лимиты и временно отклонять запросы.
-- Предварительная проверка — эвристическая, не полноценный линтер или игровой тестовый движок.
-- Предпросмотр сохраняет ограничения sandbox/CSP: пользовательский код не получает доступ к сессии RUW AI и не может выполнять сетевые запросы из iframe. Three.js требует загрузки с разрешённого CDN.
-- ИИ может ошибиться при исправлении. После автофикса перезапусти игру и проверь основные сценарии вручную.
-
-
-## RUW AI 3.0 — расширение качества модели и RuW Studio (дополнительный пакет)
-
-### Добавлено в обновлении
-- В чате и студии можно выбирать GPT-OSS 20B (экономичнее) или GPT-OSS 120B (более крупная модель). Выбор ограничен allowlist на сервере. Для анализа изображений используется отдельная vision-модель.
-- Глубокое мышление (`reasoning_effort=high`) теперь выбрано по умолчанию в чате и в RuW Studio. Внутренние рассуждения не отдаются пользователю (`include_reasoning=false`); интерфейс показывает итоговый ответ и метаданные модели.
-- В RuW Studio подключена работающая кнопка «Авто: проверить и исправить»: сначала ИИ проводит диагностику, затем при наличии замечаний выполняет отдельный запрос на исправление.
-- Улучшена локальная проверка: повторяющиеся HTML id, распространённые несоответствия JS-селекторов, module import/export в классическом preview-скрипте, подозрительные таймеры и размер файлов.
-- В список блокировки кнопок добавлена кнопка автоисправления, чтобы исключить повторные запросы во время выполнения задачи.
-
-### Модели и квоты
-`openai/gpt-oss-20b` оставлен вариантом по умолчанию для экономии квоты. `openai/gpt-oss-120b` доступен как вариант повышенного качества. Groq документирует обе модели и поддержку `reasoning_effort` low/medium/high; бесплатные лимиты и доступность модели следует проверять в своей консоли Groq, они зависят от тарифного плана и аккаунта. Более крупная модель и высокий reasoning обычно потребляют больше токенов и могут отвечать дольше.
-
-### Обновление
-1. Распакуй архив v3.0.
-2. Скопируй содержимое в корень локального клона `ruw-ai-cloudflare`, заменив файлы.
-3. В GitHub Desktop сделай Commit и Push origin.
-4. Дождись автоматического Deploy в Cloudflare.
-5. Новые API-ключи и SQL-миграции не нужны. Существующие переменные сохраняются.
-6. Проверь чат с моделями 20B и 120B (если 120B доступна твоему Groq аккаунту), затем RuW Studio → «Авто: проверить и исправить».
-
-### Границы проверки
-Локальные проверки кода являются эвристическими. AI-анализ не заменяет полноценный браузерный тест, профилирование или QA; исправления нужно проверять в предпросмотре. Выбор 120B не гарантирует идеальный ответ и может быстрее расходовать квоту API.
-
-
-## RUW AI 4.0 media update
-See `UPDATE_RUW_AI_4.0_RU.md`. This release adds authenticated image generation through the Cloudflare Workers AI `AI` binding and `ruw_ai_media_schema.sql` for Supabase Storage.
-
-
-## RUW AI 4.0 — стабильность, глубокая работа и изображения
-
-Для этого обновления смотри `UPDATE_RUW_AI_4.0_RU.md`. Важные пункты:
-- причина синтаксической ошибки в `public/app.js` исправлена;
-- доступна генерация изображений в чате и арт-ассетов в RuW Studio через Cloudflare Workers AI binding `AI`;
-- для сохранения изображений один раз выполни `ruw_ai_media_schema.sql` в Supabase SQL Editor;
-- в Groq `reasoning_effort` передаётся только GPT-OSS, а Vision-запросы используют совместимый payload.
-
-
-## RUW AI 5.0 — Stability & Studio Workflow Update
-
-### Исправление входа и диагностика 503
-- Worker теперь принимает `SUPABASE_URL` или `NEXT_PUBLIC_SUPABASE_URL` (также `PUBLIC_SUPABASE_URL`).
-- Publishable key принимается как `SUPABASE_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` или `SUPABASE_ANON_KEY`.
-- `/api/config` возвращает понятный список отсутствующих переменных вместо общей ошибки. Значения ключей не выводятся в `/api/health`.
-- `/api/health` показывает булевую готовность Supabase, Groq, Tavily и Workers AI.
-- Фронтенд блокирует операции авторизации, пока Supabase не инициализирован; ошибки входа/регистрации отображаются в форме, а не как необработанное исключение.
-- `/favicon.ico` больше не возвращает 404; добавлена иконка `/favicon.svg`.
-
-### Новое в RuW Studio
-- Архитектурный план игры от ИИ (`plan`) без изменения исходных файлов.
-- Быстрые локальные проверки JavaScript, CSS, HTML, duplicate IDs, отсутствующих DOM-селекторов и базовой доступности.
-- История Undo/Redo до 30 состояний, включая изменения имени и файлов проекта.
-- Монитор предпросмотра дополнительно сообщает о сбоях загрузки ресурсов.
-- Экспорт текущего чата в Markdown.
-
-### Обновление
-1. Заменить файлы проекта содержимым этого архива в корне существующего Git-репозитория.
-2. GitHub Desktop → Commit to main → Push origin.
-3. Дождаться Cloudflare Deploy = Success.
-4. Открыть `/api/health` и проверить `readiness.supabaseUrl` и `readiness.supabaseKey` — должны быть `true`.
-5. Открыть `/api/config`. При успехе он возвращает `supabaseUrl` и `supabaseKey`; при ошибке перечисляет имена переменных, которые Worker не видит.
-
-Новая SQL-миграция для этого обновления не требуется. Существующие таблицы Supabase сохраняются.
+## Security notes
+The preview is sandboxed without same-origin access. It permits selected CDNs for module dependencies but blocks arbitrary API endpoints. Do not remove the iframe sandbox or place private keys in browser code. Use Supabase RLS and Storage policies for user data.
