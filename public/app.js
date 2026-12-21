@@ -1,5 +1,5 @@
 const SUPABASE_SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-const RUW_AI_VERSION = '5.3.0';
+const RUW_AI_VERSION = '5.4.0';
 console.info(`[RUW AI] Client ${RUW_AI_VERSION} loaded`);
 
 const $ = (id) => document.getElementById(id);
@@ -134,6 +134,7 @@ function renderMessages() {
       image.loading = 'lazy';
       image.referrerPolicy = 'no-referrer';
       if (message.imageDataUrl) image.src = message.imageDataUrl;
+      else if (message.imageUrl) image.src = message.imageUrl;
       body.append(image);
       if (message.imagePath && state.supabase) {
         state.supabase.storage.from('ruw-chat-images').createSignedUrl(message.imagePath, 3600)
@@ -431,15 +432,29 @@ async function uploadBlobToSupabase(bucket, blob, path) {
 
 async function requestGeneratedImage(prompt) {
   const token = await getAccessToken();
+  const statusResponse = await fetch('/api/image/status', { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+  const imageStatus = await statusResponse.json().catch(() => ({}));
+  if (!statusResponse.ok || imageStatus.available !== true) {
+    throw new Error('Генерация изображений не настроена на сервере. В Cloudflare подключи Workers AI binding с именем AI. Если binding не создаётся, добавь CF_ACCOUNT_ID (Text) и CF_AI_API_TOKEN (Secret). Затем проверь /api/health.');
+  }
   const response = await fetch('/api/image', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, accept: 'application/json' },
     body: JSON.stringify({ prompt }),
+    signal: AbortSignal.timeout(150000),
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || `Генерация изображения: ${response.status}`);
+  if (!response.ok) {
+    const hints = {
+      AI_PROVIDER_NOT_CONFIGURED: 'В Cloudflare не подключён Workers AI. Открой /api/image/status и настрой AI binding либо CF_ACCOUNT_ID + CF_AI_API_TOKEN.',
+      AUTH_REQUIRED: 'Сессия истекла. Выйди из аккаунта и войди снова.',
+      IMAGE_QUOTA_OR_BILLING: 'Проверь лимит и биллинг Workers AI в Cloudflare.',
+    };
+    const detail = payload.hint || hints[payload.code] || '';
+    throw new Error([payload.error || `Генерация изображения: HTTP ${response.status}`, detail].filter(Boolean).join(' '));
+  }
   if (typeof payload.imageDataUrl !== 'string' || !payload.imageDataUrl.startsWith('data:image/')) {
-    throw new Error('Сервис генерации вернул изображение в неизвестном формате.');
+    throw new Error('Сервис генерации ответил, но не вернул готовую картинку. Проверь /api/image/status и Cloudflare Logs.');
   }
   return payload.imageDataUrl;
 }
@@ -801,7 +816,7 @@ let dragging = false, previousX = 0, previousY = 0, rotX = 0, rotY = 0;
 renderer.domElement.addEventListener('pointerdown', e => { dragging = true; previousX=e.clientX; previousY=e.clientY; renderer.domElement.setPointerCapture(e.pointerId); });
 renderer.domElement.addEventListener('pointerup', () => dragging=false);
 renderer.domElement.addEventListener('pointermove', e => { if(!dragging)return; rotY += (e.clientX-previousX)*0.008; rotX += (e.clientY-previousY)*0.008; previousX=e.clientX; previousY=e.clientY; });
-function resize(){const w=host.clientWidth,h=host.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);}
+function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);}
 new ResizeObserver(resize).observe(host);
 function animate(){requestAnimationFrame(animate);object.rotation.y += 0.006;object.rotation.x = Math.sin(performance.now()*0.0004)*0.24 + rotX;object.rotation.y += rotY*0.003;renderer.render(scene,camera);}
 animate();`,
@@ -927,7 +942,9 @@ function normalizeStudioMarkup(markup) {
     try { parsed = new URL(src, location.href); } catch { return whole; }
     const sameOrigin = parsed.origin === location.origin;
     const file = parsed.pathname.split('/').pop().toLowerCase();
-    if (sameOrigin && /^(?:script|game|main|app|index)\.js$/.test(file)) {
+    const looksLikeEditorEntry = /^(?:script|game|main|app|index)\.js$/.test(file);
+    const isRelativeReference = !/^(?:https?:)?\/\//i.test(src) && !src.startsWith('data:') && !src.startsWith('blob:');
+    if (looksLikeEditorEntry && (sameOrigin || isRelativeReference)) {
       removedLocalScripts.push(src);
       return '';
     }
@@ -982,7 +999,7 @@ function createPreviewDocument() {
       addEventListener('load', () => send('ready', 'Предпросмотр запущен'));
     })();
     </script>`;
-  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob: https:; media-src data: blob: https:; connect-src https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; object-src 'none'; frame-src 'none'; base-uri 'none'">`;
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; worker-src blob:; style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: blob: https:; media-src data: blob: https:; connect-src https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; object-src 'none'; frame-src 'none'; base-uri 'none'">`;
   const importMap = `<script type="importmap">${JSON.stringify({ imports: {
     three: 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
     'three/addons/': 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/',
@@ -1091,7 +1108,8 @@ async function callStudioAI(action) {
     const token = await getAccessToken();
     const response = await fetch('/api/studio', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(150000),
       body: JSON.stringify({
         action,
         prompt,
@@ -1104,14 +1122,21 @@ async function callStudioAI(action) {
       }),
     });
     const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || `Ошибка студии: ${response.status}`);
+    if (!response.ok) {
+      const details = [payload.error || `Ошибка студии: ${response.status}`, payload.hint].filter(Boolean).join(' ');
+      throw new Error(details);
+    }
     if (!['diagnose', 'plan'].includes(action)) {
+      if (typeof payload.html !== 'string' || typeof payload.css !== 'string' || typeof payload.js !== 'string' || !payload.html.trim() || !payload.js.trim()) {
+        throw new Error('ИИ вернул неполные файлы игры. Повтори запрос или выбери более короткое описание. Исходный проект не заменён.');
+      }
       setStudioFiles(payload);
       runStudioPreview();
+      if (action === 'generate') runStudioQuickChecks();
     }
     const diagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
     setStudioDiagnostics(diagnostics, diagnostics.length > 0);
-    setStudioStatus(`${payload.message || 'Готово.'}${payload.model ? `\nМодель: ${payload.model}` : ''}`);
+    setStudioStatus(`${payload.message || 'Готово.'}${payload.model ? `\nМодель: ${payload.model}` : ''}${payload.providerMode ? `\nФормат ответа: ${payload.providerMode}` : ''}${payload.finishReason && payload.finishReason !== 'stop' ? `\nЗавершение модели: ${payload.finishReason}` : ''}`);
     if (action === 'diagnose' && diagnostics.length === 0) toast('ИИ не обнаружил явных проблем в переданном коде.');
     else if (action === 'plan') toast('План разработки готов. Исходники не изменены.');
     else toast(action === 'fix' ? 'Исправленная версия готова. Проверь игру в предпросмотре.' : 'RuW Studio получила ответ от ИИ.');

@@ -1,5 +1,5 @@
-const APP_VERSION = "5.3.0";
-const APP_BUILD = "ruw-ai-5.3-studio-esm-preview";
+const APP_VERSION = "5.4.0";
+const APP_BUILD = "ruw-ai-5.4-studio-generation-image-rest-fallback";
 
 const SYSTEM_PROMPT = `Ты — RUW AI, универсальный ИИ-помощник, исследователь и технический напарник.
 Отвечай на языке пользователя. Будь ясным, конкретным, доброжелательным и инициативным, не раздувай простой ответ.
@@ -165,6 +165,12 @@ async function handleConfig(env) {
   });
 }
 
+function hasWorkersAIRest(env) {
+  const accountId = String(env?.CF_ACCOUNT_ID || env?.CLOUDFLARE_ACCOUNT_ID || "").trim();
+  const token = String(env?.CF_AI_API_TOKEN || env?.CLOUDFLARE_API_TOKEN || "").trim();
+  return Boolean(accountId && token);
+}
+
 function handleHealth(env) {
   const supabase = getSupabaseConfig(env);
   const readiness = {
@@ -173,13 +179,14 @@ function handleHealth(env) {
     groq: Boolean(env.GROQ_API_KEY),
     tavily: Boolean(env.TAVILY_API_KEY),
     workersAI: Boolean(env.AI && typeof env.AI.run === "function"),
+    workersAIRest: hasWorkersAIRest(env),
   };
   const features = {
     chat: readiness.groq,
     accounts: readiness.supabaseUrl && readiness.supabaseKey,
     studio: readiness.groq && readiness.supabaseUrl && readiness.supabaseKey,
     webSearch: readiness.tavily,
-    imageGeneration: readiness.workersAI,
+    imageGeneration: readiness.workersAI || readiness.workersAIRest,
   };
   return json({
     status: "ok",
@@ -188,6 +195,7 @@ function handleHealth(env) {
     build: APP_BUILD,
     readiness,
     features,
+    imageProvider: readiness.workersAI ? "workers-ai-binding" : readiness.workersAIRest ? "workers-ai-rest" : "not-configured",
     imageModel: "@cf/black-forest-labs/flux-1-schnell",
   });
 }
@@ -261,33 +269,84 @@ async function handleChat(request, env) {
 }
 
 
+async function runFluxImage(env, prompt) {
+  const model = "@cf/black-forest-labs/flux-1-schnell";
+  const input = { prompt, steps: 4, seed: Math.floor(Math.random() * 2_000_000_000) };
+
+  // Preferred path: native Workers AI binding declared in wrangler.jsonc.
+  if (env.AI && typeof env.AI.run === "function") {
+    const result = await env.AI.run(model, input);
+    return { result, provider: "workers-ai-binding" };
+  }
+
+  // Alternative path: REST API. This is useful if the Cloudflare dashboard did not
+  // create the AI binding for a Git-connected deployment.
+  const accountId = String(env.CF_ACCOUNT_ID || env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+  const apiToken = String(env.CF_AI_API_TOKEN || env.CLOUDFLARE_API_TOKEN || "").trim();
+  if (accountId && apiToken) {
+    const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${model}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(120000),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.success === false) {
+      const details = Array.isArray(payload.errors) ? payload.errors.map((item) => item.message).filter(Boolean).join("; ") : "";
+      const message = details || payload?.error?.message || `Cloudflare Workers AI REST API вернул HTTP ${response.status}.`;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+    return { result: payload.result || payload, provider: "workers-ai-rest" };
+  }
+
+  const error = new Error("Не подключён провайдер изображений. Нужен Workers AI binding с именем AI либо две Production-переменные CF_ACCOUNT_ID и CF_AI_API_TOKEN. Подробные шаги находятся в инструкции RUW AI 5.4.");
+  error.code = "AI_PROVIDER_NOT_CONFIGURED";
+  error.status = 503;
+  throw error;
+}
+
 async function handleImage(request, env) {
   const user = await verifyUser(request, env);
-  if (!user?.id) return json({ error: "Войди в RUW AI, чтобы создавать изображения." }, 401);
-  if (!env.AI || typeof env.AI.run !== "function") {
-    return json({ error: "Workers AI binding AI не подключён к Production Worker. Проверь Workers & Pages → ruw-ai → Settings → Bindings → Workers AI, привязка должна называться AI. Затем выполни новый Deploy.", code: "AI_BINDING_MISSING" }, 503);
-  }
+  if (!user?.id) return json({ error: "Войди в RUW AI, чтобы создавать изображения.", code: "AUTH_REQUIRED" }, 401);
   let body;
-  try { body = await request.json(); } catch { return json({ error: "Не удалось прочитать описание изображения." }, 400); }
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 1800) : "";
-  if (!prompt) return json({ error: "Напиши описание изображения." }, 400);
+  try { body = await request.json(); } catch { return json({ error: "Не удалось прочитать описание изображения.", code: "INVALID_JSON" }, 400); }
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 2048) : "";
+  if (!prompt) return json({ error: "Напиши описание изображения.", code: "PROMPT_REQUIRED" }, 400);
+
   try {
-    const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
-      prompt,
-      steps: 4,
-      seed: Math.floor(Math.random() * 2_000_000_000),
-    });
-    if (typeof result?.image !== "string" || result.image.length < 100) {
-      return json({ error: "Модель изображений не вернула готовую картинку. Повтори запрос позже." }, 502);
+    const { result, provider } = await runFluxImage(env, prompt);
+    let imageBase64 = result?.image;
+    if (imageBase64 instanceof ArrayBuffer) {
+      const bytes = new Uint8Array(imageBase64);
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      imageBase64 = btoa(binary);
+    } else if (ArrayBuffer.isView(imageBase64)) {
+      const bytes = new Uint8Array(imageBase64.buffer, imageBase64.byteOffset, imageBase64.byteLength);
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      imageBase64 = btoa(binary);
+    }
+    if (typeof imageBase64 !== "string" || imageBase64.length < 100) {
+      return json({ error: "Cloudflare принял запрос, но модель не вернула поле image. Проверь доступность FLUX-1-Schnell в своём аккаунте.", code: "IMAGE_OUTPUT_EMPTY", provider }, 502);
     }
     return json({
-      imageDataUrl: `data:image/jpeg;base64,${result.image}`,
+      imageDataUrl: `data:image/jpeg;charset=utf-8;base64,${imageBase64}`,
       model: "@cf/black-forest-labs/flux-1-schnell",
+      provider,
       prompt,
     });
   } catch (error) {
     const message = String(error?.message || error);
-    return json({ error: `Не удалось создать изображение: ${message}` }, /quota|limit|neurons|billing/i.test(message) ? 429 : 502);
+    const status = error.status || (/quota|limit|neurons|billing|credit/i.test(message) ? 429 : 502);
+    console.error("RUW AI image generation failed:", { code: error.code || "IMAGE_PROVIDER_ERROR", status, message });
+    return json({
+      error: message,
+      code: error.code || (status === 429 ? "IMAGE_QUOTA_OR_BILLING" : "IMAGE_PROVIDER_ERROR"),
+      hint: status === 401 || status === 403 ? "Проверь API token: для Workers AI нужен Workers AI Read или Workers AI Write/Run permission." : status === 429 ? "Достигнут лимит или требуется включить биллинг Workers AI. Проверь Usage & Billing в Cloudflare." : "Открой /api/health и проверь readiness.workersAI/workersAIRest.",
+    }, status);
   }
 }
 
@@ -346,16 +405,62 @@ const STUDIO_SCHEMA = {
   additionalProperties: false,
 };
 
-async function handleStudio(request, env) {
-  if (!env.GROQ_API_KEY) return json({ error: "Владелец сайта ещё не добавил GROQ_API_KEY." }, 503);
-  const user = await verifyUser(request, env);
-  if (!user?.id) return json({ error: "Войди в RUW AI, чтобы использовать RuW Studio." }, 401);
+function extractJsonObject(text) {
+  if (typeof text !== "string") return null;
+  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  try { return JSON.parse(cleaned); } catch {}
+  const first = cleaned.indexOf("{");
+  if (first < 0) return null;
+  let depth = 0, quoted = false, escaped = false;
+  for (let i = first; i < cleaned.length; i++) {
+    const char = cleaned[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === "{") depth++;
+    else if (char === "}" && --depth === 0) {
+      try { return JSON.parse(cleaned.slice(first, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
 
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 180 * 1024) return json({ error: "Проект слишком большой для одного запроса. Сократи файлы и повтори." }, 413);
+async function requestStudioModel(env, model, messages, reasoningEffort, useSchema = true) {
+  const requestBody = {
+    model,
+    messages,
+    temperature: 0.18,
+    max_completion_tokens: 16000,
+    reasoning_effort: reasoningEffort,
+    include_reasoning: false,
+    ...(useSchema ? {
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: "ruw_studio_result", strict: true, schema: STUDIO_SCHEMA },
+      },
+    } : { response_format: { type: "json_object" } }),
+  };
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(requestBody),
+    signal: AbortSignal.timeout(120000),
+  });
+  const payload = await response.json().catch(() => ({}));
+  return { response, payload };
+}
+
+async function handleStudio(request, env) {
+  if (!env.GROQ_API_KEY) return json({ error: "Владелец сайта ещё не добавил GROQ_API_KEY.", code: "GROQ_KEY_MISSING" }, 503);
+  const user = await verifyUser(request, env);
+  if (!user?.id) return json({ error: "Войди в RUW AI, чтобы использовать RuW Studio.", code: "AUTH_REQUIRED" }, 401);
 
   let body;
-  try { body = await request.json(); } catch { return json({ error: "Не удалось прочитать запрос студии." }, 400); }
+  try { body = await request.json(); } catch { return json({ error: "Не удалось прочитать запрос студии.", code: "INVALID_JSON" }, 400); }
   const action = ["generate", "diagnose", "fix", "edit", "plan"].includes(body.action) ? body.action : "edit";
   const prompt = typeof body.prompt === "string" ? body.prompt.slice(0, 5000) : "";
   const html = typeof body.html === "string" ? body.html : "";
@@ -364,80 +469,95 @@ async function handleStudio(request, env) {
   const diagnostics = Array.isArray(body.diagnostics) ? body.diagnostics.slice(0, 40).map((x) => String(x).slice(0, 1600)) : [];
   const reasoningEffort = normalizeReasoningEffort(body.reasoningEffort, "high");
   const qualityMode = ["prototype", "polished", "debug"].includes(body.qualityMode) ? body.qualityMode : "polished";
-  const requestedStudioModel = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"].includes(body.studioModel) ? body.studioModel : null;
-  const studioModel = requestedStudioModel || env.RUW_AI_STUDIO_MODEL || env.RUW_AI_MODEL || "openai/gpt-oss-20b";
+  const allowedModels = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
+  const requestedModel = allowedModels.includes(body.studioModel) ? body.studioModel : null;
+  const envModel = allowedModels.includes(env.RUW_AI_STUDIO_MODEL) ? env.RUW_AI_STUDIO_MODEL : null;
+  const studioModel = requestedModel || envModel || (allowedModels.includes(env.RUW_AI_MODEL) ? env.RUW_AI_MODEL : "openai/gpt-oss-20b");
   const total = html.length + css.length + js.length;
-  if (total > 120000) return json({ error: "Суммарный размер HTML/CSS/JS превышает 120 000 символов." }, 413);
-  if (action !== "diagnose" && !prompt.trim() && action !== "fix") return json({ error: "Напиши, что нужно создать или изменить." }, 400);
+  if (total > 120000) return json({ error: "Суммарный размер HTML/CSS/JS превышает 120 000 символов. Удали лишние комментарии или разбей задачу на этапы.", code: "PROJECT_TOO_LARGE" }, 413);
+  if (action !== "diagnose" && action !== "fix" && !prompt.trim()) return json({ error: "Напиши, что нужно создать или изменить.", code: "PROMPT_REQUIRED" }, 400);
 
   const taskLabel = ({
-    generate: "Создай новый проект по описанию пользователя.",
+    generate: "СОЗДАЙ ПОЛНОСТЬЮ РАБОЧУЮ ИГРУ. Не план и не описание — верни готовые полные файлы html, css и js.",
     diagnose: "Проведи диагностику текущего проекта, не изменяя исходный код.",
-    fix: "Исправь ошибки в текущем проекте, используя диагностику и контекст.",
-    edit: "Измени текущий проект согласно запросу пользователя.",
-    plan: "Составь подробный архитектурный план разработки игры: игровые системы, сцены, сущности, управление, UI/HUD, состояние, прогрессия, звук/визуал, этапы реализации и тест-кейсы. Не меняй файлы. Верни план в message и чек-лист этапов/рисков в diagnostics.",
+    fix: "Исправь ошибки в текущем проекте, используя диагностику и контекст. Верни целиком все три файла.",
+    edit: "Измени текущий проект согласно запросу пользователя и сохрани остальную работающую механику.",
+    plan: "Составь архитектурный план, не меняя файлы. Верни план в message и чек-лист в diagnostics.",
   })[action];
   const userPayload = {
-    action,
-    task: taskLabel,
+    action, task: taskLabel,
     projectName: String(body.projectName || "Новая игра").slice(0, 100),
-    qualityMode,
-    reasoningEffort,
+    qualityMode, reasoningEffort,
     userRequest: prompt,
     runtimeDiagnostics: diagnostics,
     currentFiles: { html, css, js },
+    requirements: action === "generate" ? [
+      "Верни реальный игровой проект, а не инструкцию и не описание.",
+      "HTML — только содержимое body, без script src, iframe и внешних HTML/head/body.",
+      "CSS — полный стиль игры, адаптивный на desktop и mobile.",
+      "JS — полный единый ES-модуль в одном файле, без импортов из ./локальных-файлов.",
+      "Если это 2D: реализуй Canvas, цикл requestAnimationFrame с deltaTime, управление, цель, HUD, победу/поражение и рестарт.",
+      "Если это 3D: используй Three.js через import map, создай сцену, камеру, свет, renderer, resize и управление камерой.",
+      "Добавь рабочее начало игры, понятные подсказки, обратную связь и проверку null элементов.",
+      "Не вставляй markdown-разметку или fences в содержимое файлов. Не сокращай код многоточиями.",
+    ] : [],
   };
+  const messages = [
+    { role: "system", content: STUDIO_SYSTEM_PROMPT + "\n\nКРИТИЧЕСКИ ВАЖНО ДЛЯ GENERATE: пользователь ожидает файлы работающей игры. Не отвечай одним планом. Заполни все три файла полноценным кодом. В JS импортируй Three.js только top-level строками import; не создавай локальный script.js." },
+    { role: "user", content: JSON.stringify(userPayload) },
+  ];
 
   try {
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.GROQ_API_KEY}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: studioModel,
-        messages: [
-          { role: "system", content: STUDIO_SYSTEM_PROMPT },
-          { role: "user", content: JSON.stringify(userPayload) },
-        ],
-        temperature: action === "diagnose" || action === "fix" ? 0.12 : 0.22,
-        max_completion_tokens: 12000,
-        reasoning_effort: reasoningEffort,
-        ...(String(studioModel).startsWith("openai/gpt-oss") ? { include_reasoning: false } : {}),
-        ...(String(studioModel).startsWith("qwen/") ? { reasoning_format: "hidden" } : {}),
-        response_format: {
-          type: "json_schema",
-          json_schema: {
-            name: "ruw_studio_result",
-            strict: true,
-            schema: STUDIO_SCHEMA,
-          },
-        },
-      }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message = payload?.error?.message || `Groq вернул ошибку ${response.status}.`;
-      return json({ error: message }, response.status === 429 ? 429 : 502);
+    let { response, payload } = await requestStudioModel(env, studioModel, messages, reasoningEffort, true);
+    let usedFallback = false;
+    if (!response.ok && response.status === 400 && /json_schema|response_format|schema|strict/i.test(JSON.stringify(payload?.error || payload))) {
+      const fallbackMessages = [
+        ...messages,
+        { role: "system", content: "Верни только один корректный JSON-объект с полями message, html, css, js, diagnostics. Никакого markdown." },
+      ];
+      ({ response, payload } = await requestStudioModel(env, studioModel, fallbackMessages, reasoningEffort, false));
+      usedFallback = true;
     }
-    const content = payload?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") return json({ error: "ИИ вернул пустой ответ. Повтори запрос." }, 502);
-    let result;
-    try { result = JSON.parse(content); }
-    catch { return json({ error: "ИИ вернул ответ в неверном формате. Повтори запрос." }, 502); }
-    if (![result.html, result.css, result.js, result.message].every((v) => typeof v === "string") || !Array.isArray(result.diagnostics)) {
-      return json({ error: "ИИ вернул неполный результат. Повтори запрос." }, 502);
+    if (!response.ok) {
+      const details = payload?.error?.message || payload?.error || `Groq вернул HTTP ${response.status}.`;
+      const status = response.status === 429 ? 429 : response.status >= 500 ? 502 : 400;
+      return json({ error: `RuW Studio не смогла получить код от Groq: ${String(details).slice(0, 1200)}`, code: response.status === 429 ? "GROQ_RATE_LIMIT" : "GROQ_REQUEST_FAILED", providerStatus: response.status, model: studioModel }, status);
+    }
+    const choice = payload?.choices?.[0];
+    const finishReason = choice?.finish_reason || "unknown";
+    const message = choice?.message || {};
+    const content = typeof message.content === "string"
+      ? message.content
+      : Array.isArray(message.content) ? message.content.map((part) => part?.text || "").join("\n") : "";
+    if (!content.trim()) {
+      const refusal = message.refusal || "";
+      return json({ error: refusal || `ИИ вернул пустой ответ (finish_reason: ${finishReason}). Попробуй короткое описание или выбери GPT-OSS 120B.`, code: "STUDIO_EMPTY_RESPONSE", finishReason, model: studioModel }, 502);
+    }
+    const result = extractJsonObject(content);
+    if (!result || typeof result !== "object") {
+      return json({ error: `ИИ вернул ответ, который не удалось разобрать как JSON (finish_reason: ${finishReason}). Повтори запрос или сократи размер проекта.`, code: "STUDIO_INVALID_JSON", finishReason, model: studioModel }, 502);
+    }
+    if (![result.html, result.css, result.js, result.message].every((value) => typeof value === "string") || !Array.isArray(result.diagnostics)) {
+      return json({ error: "ИИ вернул неполные файлы. Попробуй ещё раз или используй режим «Быстрый прототип».", code: "STUDIO_INCOMPLETE_FILES", model: studioModel }, 502);
+    }
+    if (action === "generate" && (!result.html.trim() || !result.js.trim())) {
+      return json({ error: "ИИ вернул пустой HTML или JavaScript вместо игры. Повтори запрос, выбрав «Быстрый прототип», либо раздели описание на более короткие этапы.", code: "STUDIO_EMPTY_GAME_FILES", model: studioModel }, 502);
     }
     if (action === "diagnose" || action === "plan") {
-      // Diagnostic/planning requests are read-only: never allow the model to alter project files.
-      result.html = html;
-      result.css = css;
-      result.js = js;
+      result.html = html; result.css = css; result.js = js;
     }
-    return json({ ...result, model: studioModel, reasoningEffort, qualityMode });
+    return json({
+      ...result,
+      diagnostics: result.diagnostics.slice(0, 40).map((item) => String(item).slice(0, 1600)),
+      model: studioModel, reasoningEffort, qualityMode,
+      providerMode: usedFallback ? "json-object-fallback" : "json-schema",
+      finishReason,
+    });
   } catch (error) {
-    return json({ error: `Не удалось связаться с ИИ: ${String(error.message || error)}` }, 502);
+    const message = String(error.message || error);
+    const status = /timeout|timed out|abort/i.test(message) ? 504 : 502;
+    console.error("RUW Studio request failed:", { message, model: studioModel, action });
+    return json({ error: `Ошибка запроса RuW Studio: ${message}`, code: status === 504 ? "STUDIO_TIMEOUT" : "STUDIO_UPSTREAM_ERROR", model: studioModel }, status);
   }
 }
 
@@ -449,6 +569,11 @@ export default {
       if (url.pathname === "/api/chat" && request.method === "POST") return handleChat(request, env);
       if (url.pathname === "/api/transcribe" && request.method === "POST") return handleTranscribe(request, env);
       if (url.pathname === "/api/image" && request.method === "POST") return handleImage(request, env);
+      if (url.pathname === "/api/image/status" && request.method === "GET") {
+        const binding = Boolean(env.AI && typeof env.AI.run === "function");
+        const rest = hasWorkersAIRest(env);
+        return json({ available: binding || rest, provider: binding ? "workers-ai-binding" : rest ? "workers-ai-rest" : "not-configured", model: "@cf/black-forest-labs/flux-1-schnell", setup: binding || rest ? "ready" : "configure-ai-binding-or-rest" });
+      }
       if (url.pathname === "/api/studio" && request.method === "POST") return handleStudio(request, env);
       if (url.pathname === "/api/health" && request.method === "GET") return handleHealth(env);
       if (url.pathname === "/api/version" && request.method === "GET") return json({ app: "RUW AI", version: APP_VERSION, build: APP_BUILD });

@@ -1,4 +1,4 @@
-# RUW AI 5.3 — Cloudflare Workers
+# RUW AI 5.4 — Cloudflare Workers
 
 RUW AI — chat assistant, image generation and RuW Studio for browser games.
 
@@ -35,3 +35,8 @@ The Worker calls `@cf/black-forest-labs/flux-1-schnell` through the Workers AI b
 
 ## Security notes
 The preview is sandboxed without same-origin access. It permits selected CDNs for module dependencies but blocks arbitrary API endpoints. Do not remove the iframe sandbox or place private keys in browser code. Use Supabase RLS and Storage policies for user data.
+
+## RUW AI 5.4 notes
+- Studio API retries JSON Object Mode if strict JSON Schema is rejected by Groq.
+- Image generation supports the native `AI` binding or optional REST secrets `CF_ACCOUNT_ID` + `CF_AI_API_TOKEN`.
+- Check `/api/image/status` to see which image provider is configured.

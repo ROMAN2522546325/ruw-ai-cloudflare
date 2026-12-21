@@ -1,15 +1,16 @@
 {
   "name": "ruw-ai-cloudflare",
-  "version": "5.3.0",
+  "version": "5.4.0",
   "private": true,
-  "description": "RUW AI 5.3 — auth bootstrap, versioned diagnostics, resilient static assets and RuW Studio",
+  "description": "RUW AI 5.4 — resilient game generation, Workers AI REST fallback and studio preview",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
     "check": "node --check src/worker.js && node --check public/app.js",
-    "test": "npm run check"
+    "test": "npm run check && node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.50.0"
-  }
+  },
+  "type": "module"
 }
