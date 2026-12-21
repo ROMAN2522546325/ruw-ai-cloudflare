@@ -10,6 +10,7 @@ const state = {
   messages: [],
   selectedImage: null,
   selectedImageData: null,
+  imageGenerating: false,
   mediaRecorder: null,
   mediaStream: null,
   audioChunks: [],
@@ -103,6 +104,24 @@ function renderMessages() {
     text.className = 'message-text';
     text.textContent = message.content || '';
     body.append(name, text);
+    if (message.imagePath || message.imageDataUrl) {
+      const image = document.createElement('img');
+      image.className = 'generated-chat-image';
+      image.alt = message.imagePrompt || 'Изображение, созданное RUW AI';
+      image.loading = 'lazy';
+      image.referrerPolicy = 'no-referrer';
+      if (message.imageDataUrl) image.src = message.imageDataUrl;
+      body.append(image);
+      if (message.imagePath && state.supabase) {
+        state.supabase.storage.from('ruw-chat-images').createSignedUrl(message.imagePath, 3600)
+          .then(({ data, error }) => { if (!error && data?.signedUrl && image.isConnected) image.src = data.signedUrl; })
+          .catch(() => {});
+      }
+      const imageNote = document.createElement('div');
+      imageNote.className = 'message-meta';
+      imageNote.textContent = message.imagePath ? 'Изображение сохранено в истории' : 'Изображение доступно до обновления страницы; выполни SQL миграцию хранилища для сохранения.';
+      body.append(imageNote);
+    }
     if (message.role === 'assistant' && message.content) {
       const actions = document.createElement('div');
       actions.className = 'message-actions';
@@ -213,9 +232,13 @@ async function saveChat() {
   if (!state.activeChatId) return;
   const firstUser = state.messages.find((item) => item.role === 'user');
   const title = firstUser ? firstUser.content.replace(/^🖼️\s*/, '').slice(0, 52) || 'Новый чат' : 'Новый чат';
+  const storedMessages = state.messages.map((item) => {
+    const { imageUrl, imageDataUrl, ...safeItem } = item;
+    return safeItem;
+  });
   const { error } = await state.supabase
     .from('ruw_chats')
-    .update({ title, messages: state.messages, updated_at: new Date().toISOString() })
+    .update({ title, messages: storedMessages, updated_at: new Date().toISOString() })
     .eq('id', state.activeChatId);
   if (error) toast(`Не удалось сохранить переписку: ${error.message}`);
   const local = state.chats.find((chat) => chat.id === state.activeChatId);
@@ -365,6 +388,89 @@ async function sendMessage(textValue) {
     $('message-input').focus();
   }
 }
+
+async function uploadBlobToSupabase(bucket, blob, path) {
+  const { error } = await state.supabase.storage.from(bucket).upload(path, blob, {
+    contentType: blob.type || 'image/jpeg',
+    upsert: false,
+    cacheControl: '31536000',
+  });
+  if (error) throw error;
+  return path;
+}
+
+async function requestGeneratedImage(prompt) {
+  const token = await getAccessToken();
+  const response = await fetch('/api/image', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ prompt }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Генерация изображения: ${response.status}`);
+  if (typeof payload.imageDataUrl !== 'string' || !payload.imageDataUrl.startsWith('data:image/')) {
+    throw new Error('Сервис генерации вернул изображение в неизвестном формате.');
+  }
+  return payload.imageDataUrl;
+}
+
+async function generateChatImage() {
+  const prompt = $('message-input').value.trim();
+  if (!prompt) return toast('Сначала опиши изображение в поле сообщения.');
+  if (state.imageGenerating || state.sending) return;
+  state.imageGenerating = true;
+  $('generate-image-button').disabled = true;
+  $('send-button').disabled = true;
+  let typing = null;
+  try {
+    await ensureChat();
+    state.messages.push({ role: 'user', content: `🎨 Создай изображение: ${prompt}` });
+    renderMessages();
+    $('message-input').value = '';
+    typing = document.createElement('div');
+    typing.className = 'typing';
+    typing.textContent = 'RUW AI создаёт изображение…';
+    $('messages').append(typing);
+    const imageDataUrl = await requestGeneratedImage(prompt);
+    const blob = await (await fetch(imageDataUrl)).blob();
+    let imagePath = null;
+    let imageUrl = imageDataUrl;
+    try {
+      const safeChatId = state.activeChatId || crypto.randomUUID();
+      imagePath = `${state.user.id}/${safeChatId}/${crypto.randomUUID()}.jpg`;
+      await uploadBlobToSupabase('ruw-chat-images', blob, imagePath);
+      const { data, error } = await state.supabase.storage.from('ruw-chat-images').createSignedUrl(imagePath, 3600);
+      if (error) throw error;
+      imageUrl = data.signedUrl;
+    } catch (storageError) {
+      imagePath = null;
+      toast(`Изображение создано, но не сохранено в истории. Выполни ruw_ai_media_schema.sql: ${storageError.message}`);
+    }
+    typing.remove();
+    state.messages.push({
+      role: 'assistant',
+      content: 'Готово! Я создал изображение по твоему описанию.',
+      imagePath,
+      imageUrl,
+      imageDataUrl: imagePath ? undefined : imageDataUrl,
+      imagePrompt: prompt,
+      model: '@cf/black-forest-labs/flux-1-schnell',
+    });
+    renderMessages();
+    await saveChat();
+  } catch (error) {
+    if (typing?.isConnected) typing.remove();
+    state.messages.push({ role: 'assistant', content: `Не удалось создать изображение: ${error.message}` });
+    renderMessages();
+    await saveChat().catch(() => {});
+    toast(error.message || 'Ошибка генерации изображения.');
+  } finally {
+    state.imageGenerating = false;
+    $('generate-image-button').disabled = false;
+    $('send-button').disabled = false;
+  }
+}
+$('generate-image-button').addEventListener('click', generateChatImage);
 
 $('composer').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -574,7 +680,6 @@ requestAnimationFrame(frame);`,
     js: `const c=document.querySelector('#arena'),ctx=c.getContext('2d'),scoreEl=document.querySelector('#score'),keys=new Set();let player={x:450,y:280,r:17},score=0,last=performance.now(),orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));addEventListener('keydown',e=>keys.add(e.key.toLowerCase()));addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.04);last=now;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0),len=Math.hypot(dx,dy)||1;player.x=Math.max(player.r,Math.min(c.width-player.r,player.x+dx/len*250*dt));player.y=Math.max(player.r,Math.min(c.height-player.r,player.y+dy/len*250*dt));for(let i=orbs.length-1;i>=0;i--)if(Math.hypot(player.x-orbs[i].x,player.y-orbs[i].y)<player.r+orbs[i].r){orbs.splice(i,1);score++;scoreEl.textContent=score;if(orbs.length===0)orbs=Array.from({length:12},()=>({x:30+Math.random()*840,y:30+Math.random()*500,r:7}));}ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle='#21395f';for(let x=0;x<c.width;x+=45){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,c.height);ctx.stroke();}for(let y=0;y<c.height;y+=45){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(c.width,y);ctx.stroke();}for(const o of orbs){ctx.beginPath();ctx.arc(o.x,o.y,o.r,0,Math.PI*2);ctx.fillStyle='#ffe47a';ctx.shadowColor='#ffe47a';ctx.shadowBlur=18;ctx.fill();}ctx.shadowBlur=15;ctx.shadowColor='#79e0ff';ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,Math.PI*2);ctx.fillStyle='#79e0ff';ctx.fill();ctx.shadowBlur=0;}requestAnimationFrame(frame);`
   },
   '3d': {
-    html: '<div id="scene" style="width:100%;height:520px;overflow:hidden;border-radius:16px"></div><p style="text-align:center;color:#8da5c2">Перетаскивай мышью для вращения камеры.</p>',  '3d': {
     html: '<div class="scene-ui"><h1>RuW 3D Playground</h1><p>Вращающаяся 3D-сцена. Перетащи мышью, чтобы повернуть камеру.</p><div id="scene" class="scene"></div></div><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>',
     css: 'body{margin:0;background:#0b1222;color:#eef3ff;font-family:system-ui,sans-serif}.scene-ui{padding:18px}.scene-ui h1{margin:0 0 6px}.scene-ui p{color:#9eafca}.scene{width:100%;height:min(68vh,620px);min-height:360px;overflow:hidden;border:1px solid #344d71;border-radius:16px;background:radial-gradient(circle at 50% 35%,#263d63,#0a1020)}.scene canvas{display:block;width:100%;height:100%}',
     js: `const host = document.querySelector('#scene');
@@ -799,9 +904,11 @@ async function callStudioAI(action) {
     setStudioStatus(`${payload.message || 'Готово.'}${payload.model ? `\nМодель: ${payload.model}` : ''}`);
     if (action === 'diagnose' && diagnostics.length === 0) toast('ИИ не обнаружил явных проблем в переданном коде.');
     else toast(action === 'fix' ? 'Исправленная версия готова. Проверь игру в предпросмотре.' : 'RuW Studio получила ответ от ИИ.');
+    return { ok: true, payload };
   } catch (error) {
     setStudioStatus(error.message || 'Не удалось выполнить запрос.', true);
     toast(error.message || 'Ошибка RuW Studio.');
+    return { ok: false, error };
   } finally {
     studioSetBusy(false);
   }
@@ -810,7 +917,8 @@ async function autoDiagnoseAndFix() {
   if (state.studio.busy) return;
   const findingsBeforeAI = [...state.studio.diagnostics, ...state.studio.previewErrors];
   toast('Запускаю диагностику. Если найду проблемы — передам их на исправление.');
-  await callStudioAI('diagnose');
+  const diagnosis = await callStudioAI('diagnose');
+  if (!diagnosis?.ok) return;
   const combinedFindings = [...new Set([...findingsBeforeAI, ...state.studio.diagnostics, ...state.studio.previewErrors])];
   if (!combinedFindings.length) {
     setStudioStatus('Проверка завершена: явных проблем не найдено. Это не заменяет ручное тестирование игры.');
@@ -818,8 +926,40 @@ async function autoDiagnoseAndFix() {
     return;
   }
   setStudioDiagnostics(combinedFindings, true);
-  $('studio-ai-prompt').value = 'Исправь перечисленные проблемы и сохрани существующую игровую механику. После исправления проверь согласованность HTML, CSS и JavaScript.';
+  $('studio-ai-prompt').value = `Исправь перечисленные проблемы и сохрани существующую игровую механику. После исправления проверь согласованность HTML, CSS и JavaScript. Диагностика: ${combinedFindings.join(' | ')}`;
   await callStudioAI('fix');
+}
+
+async function generateStudioAsset() {
+  const prompt = $('studio-ai-prompt').value.trim();
+  if (!prompt) return toast('Опиши ассет: например, «пиксельный кристалл на прозрачном фоне».');
+  if (state.studio.busy) return;
+  studioSetBusy(true);
+  setStudioStatus('Создаю игровой арт-ассет…');
+  try {
+    const dataUrl = await requestGeneratedImage(`Game asset for a browser game: ${prompt}. Single isolated game asset, clean composition, no text, centered subject.`);
+    const blob = await (await fetch(dataUrl)).blob();
+    const path = `${state.user.id}/${crypto.randomUUID()}.jpg`;
+    await uploadBlobToSupabase('ruw-studio-assets', blob, path);
+    const { data } = state.supabase.storage.from('ruw-studio-assets').getPublicUrl(path);
+    const publicUrl = data.publicUrl;
+    pushStudioUndo();
+    const assetHtml = `\n<figure class="ruw-generated-asset"><img src="${publicUrl}" alt="Игровой арт-ассет" loading="lazy"><figcaption>Сгенерированный ассет RUW AI</figcaption></figure>\n`;
+    state.studio.html += assetHtml;
+    if (!/\.ruw-generated-asset/.test(state.studio.css)) {
+      state.studio.css += '\n.ruw-generated-asset{display:inline-grid;gap:6px;max-width:min(100%,360px);margin:12px;padding:10px;border:1px solid #71809a55;border-radius:14px;background:#111827}.ruw-generated-asset img{display:block;width:100%;height:auto;object-fit:contain;border-radius:9px}.ruw-generated-asset figcaption{font:12px system-ui;color:#94a3b8}\n';
+    }
+    updateStudioEditor();
+    persistStudioLocal();
+    runStudioPreview();
+    setStudioStatus('Арт-ассет создан, сохранён в Supabase Storage и добавлен в HTML проекта.');
+    toast('Арт-ассет добавлен в игру.');
+  } catch (error) {
+    setStudioStatus(`Не удалось создать ассет: ${error.message}. Проверь AI binding и выполни ruw_ai_media_schema.sql.`, true);
+    toast(error.message || 'Ошибка создания ассета.');
+  } finally {
+    studioSetBusy(false);
+  }
 }
 
 async function loadStudioCloudList() {
@@ -930,6 +1070,7 @@ $('studio-stop-button').addEventListener('click', stopStudioPreview);
 $('studio-new-button').addEventListener('click', newStudioProject);
 $('studio-load-template').addEventListener('click', () => loadStudioTemplate($('studio-template').value));
 $('studio-generate-button').addEventListener('click', () => callStudioAI('generate'));
+$('studio-generate-asset-button').addEventListener('click', generateStudioAsset);
 $('studio-analyze-button').addEventListener('click', () => callStudioAI('diagnose'));
 $('studio-fix-button').addEventListener('click', () => callStudioAI('fix'));
 $('studio-auto-fix-button').addEventListener('click', autoDiagnoseAndFix);

@@ -208,3 +208,16 @@ RuW Studio помогает находить часть ошибок (ошибк
 
 ### Границы проверки
 Локальные проверки кода являются эвристическими. AI-анализ не заменяет полноценный браузерный тест, профилирование или QA; исправления нужно проверять в предпросмотре. Выбор 120B не гарантирует идеальный ответ и может быстрее расходовать квоту API.
+
+
+## RUW AI 4.0 media update
+See `UPDATE_RUW_AI_4.0_RU.md`. This release adds authenticated image generation through the Cloudflare Workers AI `AI` binding and `ruw_ai_media_schema.sql` for Supabase Storage.
+
+
+## RUW AI 4.0 — стабильность, глубокая работа и изображения
+
+Для этого обновления смотри `UPDATE_RUW_AI_4.0_RU.md`. Важные пункты:
+- причина синтаксической ошибки в `public/app.js` исправлена;
+- доступна генерация изображений в чате и арт-ассетов в RuW Studio через Cloudflare Workers AI binding `AI`;
+- для сохранения изображений один раз выполни `ruw_ai_media_schema.sql` в Supabase SQL Editor;
+- в Groq `reasoning_effort` передаётся только GPT-OSS, а Vision-запросы используют совместимый payload.

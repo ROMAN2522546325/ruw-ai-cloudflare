@@ -121,6 +121,7 @@
             <div class="composer-tools">
               <label class="tool-button" for="image-input" title="Прикрепить изображение">▧ <span>Фото</span></label>
               <input id="image-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" />
+              <button id="generate-image-button" class="tool-button" type="button" title="Создать изображение по текстовому описанию">✦ <span>Создать картинку</span></button>
               <button id="record-button" class="tool-button" type="button" title="Записать голосовое сообщение">◉ <span>Голос</span></button>
               <label class="search-toggle"><input id="search-toggle" type="checkbox" /> <span>⌕ Интернет-поиск</span></label>
             </div>
@@ -175,6 +176,7 @@
           <textarea id="studio-ai-prompt" class="studio-prompt" rows="5" maxlength="5000" placeholder="Опиши жанр, камеру, управление, цель, врагов, интерфейс, визуальный стиль и платформу."></textarea>
           <div class="studio-ai-actions">
             <button id="studio-generate-button" class="button button-primary full" type="button">✦ Создать / изменить с ИИ</button>
+            <button id="studio-generate-asset-button" class="button button-quiet full" type="button">🎨 Создать арт-ассет</button>
             <button id="studio-analyze-button" class="button button-quiet full" type="button">Проверить проект на ошибки</button>
             <button id="studio-fix-button" class="button button-quiet full" type="button">Исправить найденные ошибки</button>
             <button id="studio-auto-fix-button" class="button button-primary full" type="button">✦ Авто: проверить и исправить</button>
