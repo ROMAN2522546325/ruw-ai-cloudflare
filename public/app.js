@@ -1,5 +1,5 @@
 const SUPABASE_SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-const RUW_AI_VERSION = '5.4.0';
+const RUW_AI_VERSION = '5.5.0';
 console.info(`[RUW AI] Client ${RUW_AI_VERSION} loaded`);
 
 const $ = (id) => document.getElementById(id);
@@ -816,8 +816,23 @@ let dragging = false, previousX = 0, previousY = 0, rotX = 0, rotY = 0;
 renderer.domElement.addEventListener('pointerdown', e => { dragging = true; previousX=e.clientX; previousY=e.clientY; renderer.domElement.setPointerCapture(e.pointerId); });
 renderer.domElement.addEventListener('pointerup', () => dragging=false);
 renderer.domElement.addEventListener('pointermove', e => { if(!dragging)return; rotY += (e.clientX-previousX)*0.008; rotX += (e.clientY-previousY)*0.008; previousX=e.clientX; previousY=e.clientY; });
-function resize(){const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);}
-new ResizeObserver(resize).observe(host);
+let resizeFrame = 0, lastWidth = 0, lastHeight = 0;
+function resizeScene() {
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    const rect = host.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    if (width === lastWidth && height === lastHeight) return;
+    lastWidth = width; lastHeight = height;
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);
+  });
+}
+window.addEventListener('resize', resizeScene, { passive: true });
+resizeScene();
 function animate(){requestAnimationFrame(animate);object.rotation.y += 0.006;object.rotation.x = Math.sin(performance.now()*0.0004)*0.24 + rotX;object.rotation.y += rotY*0.003;renderer.render(scene,camera);}
 animate();`,
   },
@@ -980,9 +995,18 @@ function createPreviewDocument() {
       const send = (kind, message, detail = '') => {
         try { parent.postMessage({ source: 'ruw-studio-preview', kind, message: String(message || 'Ошибка'), detail: String(detail || '').slice(0, 1800) }, '*'); } catch {}
       };
+      let resizeLoopWarningSent = false;
       addEventListener('error', (event) => {
+        const message = String(event.message || event.error?.message || event.error || '');
+        if (/ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(message)) {
+          if (!resizeLoopWarningSent) {
+            resizeLoopWarningSent = true;
+            send('layout-warning', 'Неблокирующее предупреждение браузера о размерах. Это не означает, что генерация игры завершилась ошибкой; проверь масштаб сцены, если она визуально обрезана.');
+          }
+          return;
+        }
         if (event.message || event.error) {
-          send('error', event.message || event.error?.message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : '');
+          send('error', message || 'Ошибка JavaScript', event.filename ? event.filename + ':' + (event.lineno || 0) + ':' + (event.colno || 0) : '');
           return;
         }
         if (event.target && event.target !== window) {
@@ -1088,6 +1112,10 @@ window.addEventListener('message', (event) => {
   if (!frame || event.source !== frame.contentWindow || event.data?.source !== 'ruw-studio-preview') return;
   if (event.data.kind === 'ready') { if (state.studio.previewErrors.length === 0) setStudioStatus('Предпросмотр запущен. Играй и проверяй результат.'); return; }
   if (event.data.kind === 'log') return;
+  if (event.data.kind === 'layout-warning') {
+    setStudioStatus(String(event.data.message || 'Неблокирующее предупреждение компоновки.') + '\nИгра не должна останавливаться из-за этого сообщения.');
+    return;
+  }
   const label = event.data.kind === 'warning' ? 'Предупреждение' : event.data.kind === 'error' ? 'Ошибка' : 'Console';
   const item = `${label}: ${event.data.message}${event.data.detail ? `\n${event.data.detail}` : ''}`;
   state.studio.previewErrors.push(item); state.studio.previewErrors = state.studio.previewErrors.slice(-30);
@@ -1132,7 +1160,7 @@ async function callStudioAI(action) {
       }
       setStudioFiles(payload);
       runStudioPreview();
-      if (action === 'generate') runStudioQuickChecks();
+      if (action === 'generate') { runStudioQuickChecks(); setStudioStatus(`ИИ вернул файлы игры (${Number(payload.generatedBytes || (payload.html.length + payload.css.length + payload.js.length)).toLocaleString('ru-RU')} символов). Предпросмотр перезапущен. Проверь управление и игровые сценарии.`); }
     }
     const diagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
     setStudioDiagnostics(diagnostics, diagnostics.length > 0);

@@ -1,8 +1,8 @@
 {
   "name": "ruw-ai-cloudflare",
-  "version": "5.4.0",
+  "version": "5.5.0",
   "private": true,
-  "description": "RUW AI 5.4 — resilient game generation, Workers AI REST fallback and studio preview",
+  "description": "RUW AI 5.5 — Studio preview resize stability and resilient game generation",
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",

@@ -1,5 +1,5 @@
-const APP_VERSION = "5.4.0";
-const APP_BUILD = "ruw-ai-5.4-studio-generation-image-rest-fallback";
+const APP_VERSION = "5.5.0";
+const APP_BUILD = "ruw-ai-5.5-studio-resize-and-generation-retry";
 
 const SYSTEM_PROMPT = `Ты — RUW AI, универсальный ИИ-помощник, исследователь и технический напарник.
 Отвечай на языке пользователя. Будь ясным, конкретным, доброжелательным и инициативным, не раздувай простой ответ.
@@ -434,7 +434,7 @@ async function requestStudioModel(env, model, messages, reasoningEffort, useSche
     model,
     messages,
     temperature: 0.18,
-    max_completion_tokens: 16000,
+    max_completion_tokens: 20000,
     reasoning_effort: reasoningEffort,
     include_reasoning: false,
     ...(useSchema ? {
@@ -510,12 +510,13 @@ async function handleStudio(request, env) {
   try {
     let { response, payload } = await requestStudioModel(env, studioModel, messages, reasoningEffort, true);
     let usedFallback = false;
+    let recovered = false;
     if (!response.ok && response.status === 400 && /json_schema|response_format|schema|strict/i.test(JSON.stringify(payload?.error || payload))) {
       const fallbackMessages = [
         ...messages,
-        { role: "system", content: "Верни только один корректный JSON-объект с полями message, html, css, js, diagnostics. Никакого markdown." },
+        { role: "user", content: "Верни только корректный JSON-объект с полями message, html, css, js, diagnostics. Не используй markdown." },
       ];
-      ({ response, payload } = await requestStudioModel(env, studioModel, fallbackMessages, reasoningEffort, false));
+      ({ response, payload } = await requestStudioModel(env, studioModel, fallbackMessages, reasoningEffort === "high" ? "medium" : reasoningEffort, false));
       usedFallback = true;
     }
     if (!response.ok) {
@@ -523,25 +524,54 @@ async function handleStudio(request, env) {
       const status = response.status === 429 ? 429 : response.status >= 500 ? 502 : 400;
       return json({ error: `RuW Studio не смогла получить код от Groq: ${String(details).slice(0, 1200)}`, code: response.status === 429 ? "GROQ_RATE_LIMIT" : "GROQ_REQUEST_FAILED", providerStatus: response.status, model: studioModel }, status);
     }
-    const choice = payload?.choices?.[0];
-    const finishReason = choice?.finish_reason || "unknown";
-    const message = choice?.message || {};
-    const content = typeof message.content === "string"
-      ? message.content
-      : Array.isArray(message.content) ? message.content.map((part) => part?.text || "").join("\n") : "";
-    if (!content.trim()) {
+
+    const parseCompletion = (apiPayload) => {
+      const choice = apiPayload?.choices?.[0];
+      const finishReason = choice?.finish_reason || "unknown";
+      const message = choice?.message || {};
+      const content = typeof message.content === "string"
+        ? message.content
+        : Array.isArray(message.content) ? message.content.map((part) => part?.text || "").join("\n") : "";
+      const result = extractJsonObject(content);
+      const valid = result && typeof result === "object"
+        && [result.html, result.css, result.js, result.message].every((value) => typeof value === "string")
+        && Array.isArray(result.diagnostics)
+        && (action !== "generate" || (result.html.trim() && result.js.trim()));
+      return { choice, finishReason, message, content, result, valid };
+    };
+
+    let parsed = parseCompletion(payload);
+    // GPT-OSS can spend much of a high-reasoning budget on internal reasoning and
+    // return a truncated JSON envelope. Retry once with a compact production prompt.
+    if (!parsed.valid && action !== "diagnose" && action !== "plan") {
+      const compactMessages = [
+        { role: "system", content: "Ты создаёшь браузерную игру. Ответь ТОЛЬКО одним JSON-объектом с полями message, html, css, js, diagnostics. Никаких markdown и пояснений вне JSON. Верни короткую, но полностью рабочую игру. HTML — фрагмент body. CSS — стили. JS — один файл. Для 2D используй Canvas, requestAnimationFrame, deltaTime, управление, цель, счёт, победу/поражение и рестарт. Для 3D используй Three.js import map; не используй локальные script.js/game.js и не создавай ResizeObserver feedback loop. Проверяй элементы DOM на null." },
+        { role: "user", content: JSON.stringify({ projectName: String(body.projectName || "Новая игра").slice(0, 100), request: prompt, qualityMode, diagnostics, currentFiles: action === "fix" || action === "edit" ? { html, css, js } : { html: "", css: "", js: "" } }) },
+      ];
+      const retry = await requestStudioModel(env, studioModel, compactMessages, "medium", false);
+      if (retry.response.ok) {
+        const retryParsed = parseCompletion(retry.payload);
+        if (retryParsed.valid) {
+          response = retry.response;
+          payload = retry.payload;
+          parsed = retryParsed;
+          usedFallback = true;
+          recovered = true;
+        }
+      }
+    }
+
+    const finishReason = parsed.finishReason;
+    const message = parsed.message || {};
+    const result = parsed.result;
+    if (!parsed.content.trim() || !parsed.valid) {
       const refusal = message.refusal || "";
-      return json({ error: refusal || `ИИ вернул пустой ответ (finish_reason: ${finishReason}). Попробуй короткое описание или выбери GPT-OSS 120B.`, code: "STUDIO_EMPTY_RESPONSE", finishReason, model: studioModel }, 502);
-    }
-    const result = extractJsonObject(content);
-    if (!result || typeof result !== "object") {
-      return json({ error: `ИИ вернул ответ, который не удалось разобрать как JSON (finish_reason: ${finishReason}). Повтори запрос или сократи размер проекта.`, code: "STUDIO_INVALID_JSON", finishReason, model: studioModel }, 502);
-    }
-    if (![result.html, result.css, result.js, result.message].every((value) => typeof value === "string") || !Array.isArray(result.diagnostics)) {
-      return json({ error: "ИИ вернул неполные файлы. Попробуй ещё раз или используй режим «Быстрый прототип».", code: "STUDIO_INCOMPLETE_FILES", model: studioModel }, 502);
-    }
-    if (action === "generate" && (!result.html.trim() || !result.js.trim())) {
-      return json({ error: "ИИ вернул пустой HTML или JavaScript вместо игры. Повтори запрос, выбрав «Быстрый прототип», либо раздели описание на более короткие этапы.", code: "STUDIO_EMPTY_GAME_FILES", model: studioModel }, 502);
+      const reason = finishReason === "length" ? "Модель обрезала ответ по лимиту токенов." : "Модель вернула неполный или некорректный JSON с файлами.";
+      return json({
+        error: refusal || `${reason} Попробуй выбрать быстрый прототип, сократить описание или использовать GPT-OSS 120B.`,
+        code: finishReason === "length" ? "STUDIO_OUTPUT_TRUNCATED" : "STUDIO_INVALID_OR_INCOMPLETE_OUTPUT",
+        finishReason, model: studioModel,
+      }, 502);
     }
     if (action === "diagnose" || action === "plan") {
       result.html = html; result.css = css; result.js = js;
@@ -550,8 +580,10 @@ async function handleStudio(request, env) {
       ...result,
       diagnostics: result.diagnostics.slice(0, 40).map((item) => String(item).slice(0, 1600)),
       model: studioModel, reasoningEffort, qualityMode,
-      providerMode: usedFallback ? "json-object-fallback" : "json-schema",
+      providerMode: recovered ? "compact-retry-recovered" : usedFallback ? "json-object-fallback" : "json-schema",
       finishReason,
+      generationRecovered: recovered,
+      generatedBytes: result.html.length + result.css.length + result.js.length,
     });
   } catch (error) {
     const message = String(error.message || error);

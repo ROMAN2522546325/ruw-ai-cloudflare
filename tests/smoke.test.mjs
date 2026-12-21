@@ -22,7 +22,7 @@ test('health reports image binding and readiness', async () => {
   const response = await worker.fetch(new Request('https://example.test/api/health'), makeEnv());
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.version, '5.4.0');
+  assert.equal(body.version, '5.5.0');
   assert.equal(body.readiness.workersAI, true);
   assert.equal(body.features.imageGeneration, true);
 });
@@ -108,5 +108,30 @@ test('studio route retries with JSON object mode when strict schema is rejected'
     assert.equal(completions, 2);
     assert.equal(body.providerMode, 'json-object-fallback');
     assert.match(body.js, /textContent/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('studio generation retries once with compact JSON when first response is incomplete', async () => {
+  let completions = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url.endsWith('/auth/v1/user')) return new Response(JSON.stringify({ id: 'user-retry', email: 'retry@example.com' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.endsWith('/chat/completions')) {
+      completions++;
+      if (completions === 1) {
+        return new Response(JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: '{"message":"truncated"}' } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ message: 'Игра восстановлена повторным запросом', html: '<canvas id="game"></canvas>', css: 'canvas{background:#123}', js: 'const c=document.querySelector("#game");c.getContext("2d").fillRect(5,5,20,20);', diagnostics: [] }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+  try {
+    const response = await worker.fetch(new Request('https://example.test/api/studio', { method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' }, body: JSON.stringify({ action: 'generate', prompt: 'Сделай простую игру', html: '', css: '', js: '' }) }), makeEnv());
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(completions, 2);
+    assert.equal(body.providerMode, 'compact-retry-recovered');
+    assert.equal(body.generationRecovered, true);
+    assert.ok(body.generatedBytes > 0);
   } finally { globalThis.fetch = originalFetch; }
 });
