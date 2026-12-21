@@ -17,6 +17,8 @@
       </a>
       <div class="top-actions">
         <span id="user-name" class="user-name hidden"></span>
+        <button id="open-studio-button" class="button button-quiet hidden" type="button">RuW Studio</button>
+        <button id="open-chat-button" class="button button-quiet hidden" type="button">Чат</button>
         <button id="profile-button" class="button button-quiet hidden" type="button">Профиль</button>
         <button id="logout-button" class="button button-quiet hidden" type="button">Выйти</button>
       </div>
@@ -26,9 +28,9 @@
       <section class="hero-copy">
         <div class="eyebrow">ТВОЙ ПЕРСОНАЛЬНЫЙ AI-ПОМОЩНИК</div>
         <h1>Идеи становятся<br /><span>понятнее с RUW AI.</span></h1>
-        <p>Задавай вопросы, изучай темы, ищи информацию в интернете и анализируй изображения.</p>
+        <p>Задавай вопросы, изучай темы, ищи информацию, анализируй изображения и создавай игры в RuW Studio.</p>
         <div class="feature-chips">
-          <span>✦ Умный чат</span><span>◉ Голос</span><span>⌕ Интернет-поиск</span><span>▧ Анализ фото</span>
+          <span>✦ Умный чат</span><span>◉ Голос</span><span>⌕ Интернет-поиск</span><span>▧ Анализ фото</span><span>🎮 RuW Studio</span>
         </div>
       </section>
 
@@ -109,9 +111,82 @@
       </section>
     </main>
 
-    <footer class="footer"><span>© <span id="year"></span> RUW AI</span><span>Создано с помощью искусственного интеллекта</span></footer>
+
+    <main id="studio-view" class="studio-layout hidden">
+      <section class="studio-topline">
+        <div>
+          <div class="eyebrow">ВСТРОЕННАЯ СРЕДА РАЗРАБОТКИ</div>
+          <h1>RuW <span>Studio</span></h1>
+          <p>Создавай 2D- и 3D-прототипы, запускай их в изолированном окне и исправляй ошибки с помощью ИИ.</p>
+        </div>
+        <div class="studio-toolbar">
+          <input id="studio-project-name" class="studio-project-name" maxlength="80" value="Моя первая игра" aria-label="Название проекта" />
+          <button id="studio-new-button" class="button button-quiet" type="button">Новый</button>
+          <button id="studio-save-button" class="button button-quiet" type="button">Сохранить в облако</button>
+        </div>
+      </section>
+
+      <section class="studio-workspace">
+        <div class="studio-left">
+          <div class="studio-panel-heading"><strong>AI Game Builder</strong><span class="studio-tag">RUW AI</span></div>
+          <label class="studio-label" for="studio-template">Стартовый шаблон</label>
+          <div class="studio-template-row">
+            <select id="studio-template" class="studio-select">
+              <option value="blank">Пустой проект</option>
+              <option value="2d">2D Canvas — мини-игра</option>
+              <option value="3d">3D Three.js — сцена</option>
+            </select>
+            <button id="studio-load-template" class="button button-quiet" type="button">Открыть</button>
+          </div>
+          <label class="studio-label" for="studio-ai-prompt">Опиши игру или задачу</label>
+          <textarea id="studio-ai-prompt" class="studio-prompt" rows="5" maxlength="5000" placeholder="Например: создай 2D-платформер с персонажем, монетами, препятствиями и счётом. Управление — WASD и стрелки."></textarea>
+          <div class="studio-ai-actions">
+            <button id="studio-generate-button" class="button button-primary full" type="button">✦ Создать / изменить с ИИ</button>
+            <button id="studio-analyze-button" class="button button-quiet full" type="button">Проверить проект на ошибки</button>
+            <button id="studio-fix-button" class="button button-quiet full" type="button">Исправить найденные ошибки</button>
+          </div>
+          <div id="studio-ai-status" class="studio-status" role="status" aria-live="polite">Готов к работе. Выбери шаблон или опиши игру.</div>
+          <div class="studio-cloud-row">
+            <label class="studio-label" for="studio-saved-projects">Мои облачные проекты</label>
+            <div class="studio-template-row">
+              <select id="studio-saved-projects" class="studio-select"><option value="">Нет загруженных проектов</option></select>
+              <button id="studio-load-cloud-button" class="button button-quiet" type="button">Загрузить</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-center">
+          <div class="studio-panel-heading"><strong>Редактор кода</strong><span class="studio-tag">HTML · CSS · JS</span></div>
+          <div class="studio-file-tabs" role="tablist" aria-label="Файлы проекта">
+            <button class="studio-file-tab active" data-file="html" type="button">index.html</button>
+            <button class="studio-file-tab" data-file="css" type="button">style.css</button>
+            <button class="studio-file-tab" data-file="js" type="button">game.js</button>
+          </div>
+          <textarea id="studio-code-editor" class="studio-code-editor" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Редактор исходного кода"></textarea>
+          <div class="studio-editor-foot"><span id="studio-editor-meta">HTML · 0 символов</span><span>Автосохранение в этом браузере</span></div>
+        </div>
+
+        <div class="studio-right">
+          <div class="studio-panel-heading"><strong>Предпросмотр игры</strong><span class="studio-tag">Sandbox</span></div>
+          <div class="studio-preview-toolbar">
+            <button id="studio-run-button" class="button button-primary" type="button">▶ Запустить</button>
+            <button id="studio-stop-button" class="button button-quiet" type="button">■ Стоп</button>
+            <button id="studio-export-button" class="button button-quiet" type="button">Экспорт HTML</button>
+          </div>
+          <iframe id="studio-preview" title="Изолированный предпросмотр игры" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+          <div class="studio-diagnostics-wrap">
+            <div class="studio-diagnostics-heading"><strong>Ошибки и диагностика</strong><span id="studio-error-count" class="studio-error-count">0</span></div>
+            <div id="studio-diagnostics" class="studio-diagnostics">Ошибки выполнения появятся здесь после запуска игры. Нажми «Проверить проект на ошибки» для анализа ИИ.</div>
+          </div>
+        </div>
+      </section>
+      <div class="studio-disclaimer">Код запускается в изолированном iframe без доступа к аккаунту RUW AI. Разрешены встроенные скрипты и отдельные CDN для библиотек предпросмотра; сетевые запросы игры блокируются. Не запускай чужой или непроверенный код.</div>
+    </main>
+
+    <footer class="footer"><span>© <span id="year"></span> RUW AI</span><span>Чат · RuW Studio</span></footer>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input id="studio-import-input" class="visually-hidden" type="file" accept="application/json,.json" />
   <script type="module" src="/app.js"></script>
 </body>
 </html>
